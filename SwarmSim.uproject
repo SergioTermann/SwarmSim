@@ -1,0 +1,14 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.6",
+	"Category": "",
+	"Description": "空中无人集群有限合作演化及群聚能力动态估计 - 民用应急搜救仿真验证环境",
+	"Modules": [
+		{ "Name": "SwarmSim", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ProceduralMeshComponent", "Enabled": true },
+		{ "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": ["Editor"] },
+		{ "Name": "EditorScriptingUtilities", "Enabled": true, "TargetAllowList": ["Editor"] }
+	]
+}

@@ -1,0 +1,418 @@
+// 类 AirSim 的外部交互飞行接口：TCP 127.0.0.1:9872，每行一个 JSON 请求 / 应答。
+//   请求  {"id": 1, "method": "move_to_position", "params": {"drone": 0, "x": 1.0, "y": 2.0, "z": 1.5}}
+//   应答  {"id": 1, "result": {...}}  或  {"id": 1, "error": "..."}
+// 坐标为实验室坐标：原点在飞行场地中心，x/y 水平（米），z 为离地高度（米）；时间为实验室秒；角度为度。
+// 监听在游戏线程 Tick 中轮询（非阻塞），所有指令与仿真步在同一线程执行，无需加锁。
+
+#include "SwarmManager.h"
+#include "SwarmTerrain.h"
+#include "Sockets.h"
+#include "SocketSubsystem.h"
+#include "Common/TcpSocketBuilder.h"
+#include "Interfaces/IPv4/IPv4Endpoint.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "HAL/PlatformTime.h"
+#include "UnrealClient.h"
+#include "Misc/Paths.h"
+
+namespace
+{
+	using FObj = TSharedPtr<FJsonObject>;
+	using FVal = TSharedPtr<FJsonValue>;
+
+	const TCHAR* RoleKey(EUavRole R)
+	{
+		switch (R)
+		{
+		case EUavRole::Survey: return TEXT("survey");
+		case EUavRole::Delivery: return TEXT("executor");
+		case EUavRole::Relay: return TEXT("relay");
+		default: return TEXT("support");
+		}
+	}
+	const TCHAR* StateKey(EUavState S)
+	{
+		static const TCHAR* N[] = { TEXT("assemble"), TEXT("formation"), TEXT("tasking"), TEXT("isolated"), TEXT("avoiding"), TEXT("migrating"),
+			TEXT("returning"), TEXT("landed"), TEXT("emergency_landed"), TEXT("external") };
+		const int32 I = (int32)S;
+		return I >= 0 && I < UE_ARRAY_COUNT(N) ? N[I] : TEXT("unknown");
+	}
+	const TCHAR* ControlKey(EControl C) { return C == EControl::Api ? TEXT("api") : C == EControl::Manual ? TEXT("manual") : TEXT("auto"); }
+
+	FVal Num(double V) { return MakeShared<FJsonValueNumber>(V); }
+	FVal Vec(const FVector& V)
+	{
+		TArray<FVal> A;
+		A.Add(Num(FMath::RoundToDouble(V.X * 1000) / 1000)); A.Add(Num(FMath::RoundToDouble(V.Y * 1000) / 1000)); A.Add(Num(FMath::RoundToDouble(V.Z * 1000) / 1000));
+		return MakeShared<FJsonValueArray>(A);
+	}
+	FObj Cohesion(const FCohesion& C)
+	{
+		FObj O = MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("behavior"), C[0]); O->SetNumberField(TEXT("structure"), C[1]); O->SetNumberField(TEXT("self_organization"), C[2]);
+		O->SetNumberField(TEXT("environment"), C[3]); O->SetNumberField(TEXT("overall"), C[4]);
+		return O;
+	}
+	double GetNum(const FObj& P, const TCHAR* K, double Def)
+	{
+		double V;
+		return P.IsValid() && P->TryGetNumberField(K, V) ? V : Def;
+	}
+	bool GetBool(const FObj& P, const TCHAR* K, bool Def)
+	{
+		bool V;
+		return P.IsValid() && P->TryGetBoolField(K, V) ? V : Def;
+	}
+	FString JsonText(const FObj& O)
+	{
+		FString S;
+		TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> W = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&S);
+		FJsonSerializer::Serialize(O.ToSharedRef(), W);
+		return S;
+	}
+
+	struct FApiError { FString Msg; };
+}
+
+void ASwarmManager::InitApi()
+{
+	// 默认只监听本机；以 -SwarmApiAny 启动则监听所有网卡（局域网内其他电脑连接）
+	const bool bAny = FParse::Param(FCommandLine::Get(), TEXT("SwarmApiAny"));
+	const FIPv4Endpoint Ep(bAny ? FIPv4Address::Any : FIPv4Address(127, 0, 0, 1), ApiPort);
+	ApiListener = FTcpSocketBuilder(TEXT("SwarmApi")).AsNonBlocking().AsReusable().BoundToEndpoint(Ep).Listening(8).Build();
+	UE_LOG(LogTemp, Log, TEXT("SwarmSim API: tcp %s:%d %s"), bAny ? TEXT("0.0.0.0") : TEXT("127.0.0.1"), ApiPort, ApiListener ? TEXT("listening") : TEXT("FAILED"));
+}
+
+void ASwarmManager::CloseApi()
+{
+	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	for (FApiClient& C : ApiClients) if (C.Sock) { C.Sock->Close(); SS->DestroySocket(C.Sock); }
+	ApiClients.Reset();
+	if (ApiListener) { ApiListener->Close(); SS->DestroySocket(ApiListener); ApiListener = nullptr; }
+}
+
+void ASwarmManager::PumpApi()
+{
+	if (!ApiListener) return;
+	ISocketSubsystem* SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+
+	bool bPending = false;
+	while (ApiListener->HasPendingConnection(bPending) && bPending && ApiClients.Num() < 16)
+	{
+		FSocket* S = ApiListener->Accept(TEXT("SwarmApiClient"));
+		if (!S) break;
+		S->SetNonBlocking(true);
+		S->SetNoDelay(true);
+		FApiClient C; C.Sock = S;
+		ApiClients.Add(MoveTemp(C));
+		Log(ESwarmEventKind::Info, FString::Printf(TEXT("API 客户端已连接（当前 %d 个）"), ApiClients.Num()));
+	}
+
+	for (int32 c = ApiClients.Num() - 1; c >= 0; --c)
+	{
+		FApiClient& C = ApiClients[c];
+		bool bClosed = false;
+		uint8 Buf[8192];
+		for (int32 Guard = 0; Guard < 64; ++Guard)
+		{
+			int32 Read = 0;
+			if (!C.Sock->Recv(Buf, sizeof(Buf), Read)) { bClosed = true; break; }
+			if (Read <= 0) break;
+			C.In.Append(Buf, Read);
+		}
+
+		// 逐行处理
+		int32 Start = 0;
+		for (int32 i = 0; i < C.In.Num(); ++i)
+		{
+			if (C.In[i] != '\n') continue;
+			const int32 Len = i - Start;
+			if (Len > 0)
+			{
+				FUTF8ToTCHAR Conv(reinterpret_cast<const ANSICHAR*>(C.In.GetData() + Start), Len);
+				const FString Reply = HandleApi(FString(Conv.Length(), Conv.Get()).TrimStartAndEnd()) + TEXT("\n");
+				FTCHARToUTF8 Utf8(*Reply);
+				C.Out.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+			}
+			Start = i + 1;
+		}
+		if (Start > 0) C.In.RemoveAt(0, Start, EAllowShrinking::No);
+		if (C.In.Num() > (1 << 20)) bClosed = true; // 防止异常客户端占满内存
+
+		while (!bClosed && C.Out.Num() > 0)
+		{
+			int32 Sent = 0;
+			if (!C.Sock->Send(C.Out.GetData(), C.Out.Num(), Sent)) { bClosed = true; break; }
+			if (Sent <= 0) break;
+			C.Out.RemoveAt(0, Sent, EAllowShrinking::No);
+		}
+
+		if (bClosed)
+		{
+			C.Sock->Close(); SS->DestroySocket(C.Sock);
+			ApiClients.RemoveAt(c);
+			Log(ESwarmEventKind::Info, FString::Printf(TEXT("API 客户端已断开（当前 %d 个）"), ApiClients.Num()));
+		}
+	}
+}
+
+FString ASwarmManager::HandleApi(const FString& Line)
+{
+	FObj Req;
+	TSharedRef<TJsonReader<>> R = TJsonReaderFactory<>::Create(Line);
+	FObj Resp = MakeShared<FJsonObject>();
+	if (!FJsonSerializer::Deserialize(R, Req) || !Req.IsValid())
+	{
+		Resp->SetField(TEXT("id"), MakeShared<FJsonValueNull>());
+		Resp->SetStringField(TEXT("error"), TEXT("invalid JSON"));
+		return JsonText(Resp);
+	}
+	if (Req->HasField(TEXT("id"))) Resp->SetField(TEXT("id"), Req->TryGetField(TEXT("id")));
+	const FString M = Req->GetStringField(TEXT("method"));
+	const TSharedPtr<FJsonObject>* PP = nullptr;
+	FObj P = Req->TryGetObjectField(TEXT("params"), PP) ? *PP : MakeShared<FJsonObject>();
+
+	ApiLastCall = FPlatformTime::Seconds();
+	static const TSet<FString> ReadOnly = { TEXT("ping"), TEXT("get_info"), TEXT("list_drones"), TEXT("get_state"), TEXT("get_all_states"),
+		TEXT("get_metrics"), TEXT("get_tasks"), TEXT("save_screenshot") };
+	if (!ReadOnly.Contains(M)) ++ApiCalls; // 仅控制类调用计数（界面据此自动收起启动设置面板）
+
+	auto Fail = [&](const FString& Msg) { Resp->SetStringField(TEXT("error"), Msg); return JsonText(Resp); };
+	auto Ok = [&](const FVal& V) { Resp->SetField(TEXT("result"), V); return JsonText(Resp); };
+	auto OkObj = [&](const FObj& O) { return Ok(MakeShared<FJsonValueObject>(O)); };
+	auto OkTrue = [&]() { return Ok(MakeShared<FJsonValueBoolean>(true)); };
+
+	// 无人机编号：params.drone（0 起）或 params.name（如 "U03"）
+	auto Drone = [&](int32& Out) -> bool
+	{
+		double D;
+		FString N;
+		if (P->TryGetNumberField(TEXT("drone"), D)) Out = (int32)D;
+		else if (P->TryGetStringField(TEXT("name"), N)) Out = Uavs.IndexOfByPredicate([&](const FUavSim& U) { return U.Name == N; });
+		else Out = Selected;
+		return Uavs.IsValidIndex(Out);
+	};
+
+	auto StateOf = [&](int32 i)
+	{
+		const FUavSim& U = Uavs[i];
+		FObj O = MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("drone"), i);
+		O->SetStringField(TEXT("name"), U.Name);
+		O->SetStringField(TEXT("role"), RoleKey(U.Role));
+		O->SetNumberField(TEXT("group"), U.Group);
+		O->SetBoolField(TEXT("head"), U.bHead);
+		O->SetStringField(TEXT("control"), ControlKey(U.Control));
+		O->SetStringField(TEXT("state"), StateKey(U.Shown()));
+		O->SetField(TEXT("position"), Vec(ToLab(FVector(U.Pos.X, U.Pos.Y, U.Pos.Z - GroundZ(U.Pos.X, U.Pos.Y)))));
+		const FVector V = U.Control == EControl::Auto ? FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate) : U.QVel;
+		O->SetField(TEXT("velocity"), Vec(V * SwarmLab::LenScale * SwarmLab::SimPerLab));
+		O->SetNumberField(TEXT("yaw"), FMath::RoundToDouble(FMath::RadiansToDegrees(U.Heading) * 10) / 10);
+		O->SetNumberField(TEXT("battery"), FMath::RoundToDouble(U.Battery * 1000) / 1000);
+		O->SetNumberField(TEXT("payload"), U.Payload);
+		O->SetBoolField(TEXT("landed"), !U.IsAirborne());
+		O->SetBoolField(TEXT("arrived"), U.Control == EControl::Auto ? true : U.bArrived);
+		O->SetStringField(TEXT("strategy"), U.Strategy == EStrategy::Cooperate ? TEXT("cooperate") : TEXT("defect"));
+		O->SetNumberField(TEXT("neighbors"), U.Neighbors.Num());
+		O->SetNumberField(TEXT("estimated_capability"), U.Est[4]);
+		O->SetBoolField(TEXT("actuator_fault"), U.bActuatorFault);
+		O->SetBoolField(TEXT("comm_fault"), U.bCommFault);
+		return O;
+	};
+
+	int32 Id = -1;
+
+	if (M == TEXT("ping")) return Ok(MakeShared<FJsonValueString>(TEXT("pong")));
+
+	if (M == TEXT("get_info"))
+	{
+		FObj O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("sim"), TEXT("SwarmSim indoor flight lab"));
+		O->SetNumberField(TEXT("api_version"), 1);
+		O->SetNumberField(TEXT("fleet_size"), FleetSize);
+		O->SetNumberField(TEXT("num_drones"), Uavs.Num());
+		O->SetNumberField(TEXT("num_groups"), NumGroups);
+		O->SetNumberField(TEXT("min_fleet"), MinFleet);
+		O->SetNumberField(TEXT("max_fleet"), MaxFleet);
+		O->SetNumberField(TEXT("arena_half_m"), SwarmLab::Len(ASwarmTerrain::NetHalf));
+		O->SetNumberField(TEXT("ceiling_m"), SwarmLab::Len(ASwarmTerrain::NetHeight));
+		O->SetField(TEXT("base"), Vec(ToLab(BasePosM())));
+		O->SetNumberField(TEXT("max_speed_mps"), 1.5);
+		O->SetNumberField(TEXT("max_climb_mps"), 0.8);
+		O->SetNumberField(TEXT("time"), SwarmLab::Time(SimTime));
+		O->SetNumberField(TEXT("time_scale"), TimeScale);
+		O->SetBoolField(TEXT("paused"), bPaused);
+		O->SetNumberField(TEXT("run"), RunIndex);
+		return OkObj(O);
+	}
+
+	if (M == TEXT("set_drone_count") || M == TEXT("reset"))
+	{
+		const int32 N = (int32)GetNum(P, TEXT("n"), FleetSize);
+		const bool bReset = M == TEXT("reset") || GetBool(P, TEXT("reset"), true);
+		SetFleetSize(N, bReset);
+		Log(ESwarmEventKind::Info, FString::Printf(TEXT("API：机队规模设为 %d 架%s"), FleetSize, bReset ? TEXT("，重新开始实验") : TEXT("（下一轮生效）")));
+		FObj O = MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("fleet_size"), FleetSize);
+		O->SetNumberField(TEXT("num_drones"), Uavs.Num());
+		return OkObj(O);
+	}
+
+	if (M == TEXT("list_drones") || M == TEXT("get_all_states"))
+	{
+		TArray<FVal> A;
+		for (int32 i = 0; i < Uavs.Num(); ++i) A.Add(MakeShared<FJsonValueObject>(StateOf(i)));
+		return Ok(MakeShared<FJsonValueArray>(A));
+	}
+
+	if (M == TEXT("get_state"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		return OkObj(StateOf(Id));
+	}
+
+	if (M == TEXT("enable_api_control") || M == TEXT("set_control"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		EControl C = EControl::Api;
+		FString Mode;
+		if (P->TryGetStringField(TEXT("mode"), Mode)) C = Mode == TEXT("auto") ? EControl::Auto : Mode == TEXT("manual") ? EControl::Manual : EControl::Api;
+		else if (!GetBool(P, TEXT("enable"), true)) C = EControl::Auto;
+		if (!SetControl(Id, C)) return Fail(TEXT("drone cannot switch control now (emergency landed?)"));
+		return OkTrue();
+	}
+
+	if (M == TEXT("takeoff"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		return CmdTakeoff(Id, GetNum(P, TEXT("altitude"), 1.0)) ? OkTrue() : Fail(TEXT("takeoff rejected"));
+	}
+	if (M == TEXT("land"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		return CmdLand(Id) ? OkTrue() : Fail(TEXT("land rejected"));
+	}
+	if (M == TEXT("hover"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		return CmdHover(Id) ? OkTrue() : Fail(TEXT("hover rejected"));
+	}
+	if (M == TEXT("move_to_position"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		const FUavSim& U = Uavs[Id];
+		const FVector Cur = ToLab(U.Pos);
+		const FVector Target(GetNum(P, TEXT("x"), Cur.X), GetNum(P, TEXT("y"), Cur.Y), GetNum(P, TEXT("z"), Cur.Z));
+		double Yaw = 0;
+		const bool bYaw = P->TryGetNumberField(TEXT("yaw"), Yaw);
+		return CmdMoveTo(Id, Target, GetNum(P, TEXT("speed"), 0.8), Yaw, bYaw) ? OkTrue() : Fail(TEXT("move rejected"));
+	}
+	if (M == TEXT("move_by_velocity"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		const FVector V(GetNum(P, TEXT("vx"), 0), GetNum(P, TEXT("vy"), 0), GetNum(P, TEXT("vz"), 0));
+		return CmdVelocity(Id, V, GetNum(P, TEXT("duration"), 1.0), GetNum(P, TEXT("yaw_rate"), 0)) ? OkTrue() : Fail(TEXT("velocity rejected"));
+	}
+	if (M == TEXT("rotate_to_yaw"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		return CmdYaw(Id, GetNum(P, TEXT("yaw"), 0)) ? OkTrue() : Fail(TEXT("yaw rejected"));
+	}
+
+	if (M == TEXT("get_metrics"))
+	{
+		FObj O = MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("time"), SwarmLab::Time(SimTime));
+		O->SetStringField(TEXT("phase"), PhaseText());
+		O->SetObjectField(TEXT("truth"), Cohesion(Truth));
+		O->SetObjectField(TEXT("estimate_mean"), Cohesion(EstMean));
+		O->SetObjectField(TEXT("estimate_min"), Cohesion(EstMin));
+		O->SetObjectField(TEXT("estimate_max"), Cohesion(EstMax));
+		O->SetNumberField(TEXT("estimate_rmse"), EstRmse);
+		O->SetNumberField(TEXT("lambda2"), Lambda2);
+		O->SetNumberField(TEXT("giant_component"), GiantSize);
+		O->SetNumberField(TEXT("linked_to_ground"), BaseLinked);
+		O->SetNumberField(TEXT("cooperation_ratio"), CoopHist.Num() ? CoopHist.Last() : 0.0);
+		O->SetNumberField(TEXT("tasks_done"), KitsDelivered);
+		O->SetNumberField(TEXT("tasks_total"), KitsDemand);
+		O->SetNumberField(TEXT("migrations"), Migrations);
+		O->SetNumberField(TEXT("head_changes"), HeadChangesTotal);
+		O->SetBoolField(TEXT("complete"), bMissionComplete);
+		return OkObj(O);
+	}
+
+	if (M == TEXT("get_tasks"))
+	{
+		TArray<FVal> A;
+		for (int32 s = 0; s < Sites.Num(); ++s)
+		{
+			const FSite& St = Sites[s];
+			FObj O = MakeShared<FJsonObject>();
+			O->SetNumberField(TEXT("task"), s);
+			O->SetField(TEXT("position"), Vec(ToLab(St.Pos)));
+			O->SetBoolField(TEXT("active"), St.bActive);
+			O->SetNumberField(TEXT("demand"), St.Demand);
+			O->SetNumberField(TEXT("done"), St.Delivered);
+			O->SetNumberField(TEXT("in_progress"), St.Inflight);
+			O->SetBoolField(TEXT("known"), St.bAnyKnown);
+			A.Add(MakeShared<FJsonValueObject>(O));
+		}
+		return Ok(MakeShared<FJsonValueArray>(A));
+	}
+
+	if (M == TEXT("inject_event"))
+	{
+		const FString Ty = P->GetStringField(TEXT("type"));
+		EInject K;
+		if (Ty == TEXT("airflow") || Ty == TEXT("storm")) K = EInject::Storm;
+		else if (Ty == TEXT("interference")) K = EInject::Interference;
+		else if (Ty == TEXT("actuator_fault")) K = EInject::ActuatorFault;
+		else if (Ty == TEXT("comm_fault")) K = EInject::CommFault;
+		else if (Ty == TEXT("new_task")) K = EInject::NewSite;
+		else if (Ty == TEXT("random")) K = EInject::Random;
+		else return Fail(TEXT("type must be airflow / interference / actuator_fault / comm_fault / new_task / random"));
+		double X, Y;
+		if (P->TryGetNumberField(TEXT("x"), X) && P->TryGetNumberField(TEXT("y"), Y))
+		{
+			FVector W = FromLab(FVector(X, Y, 0));
+			W.Z = GroundZ(W.X, W.Y);
+			InjectEvent(K, &W);
+		}
+		else InjectEvent(K);
+		return OkTrue();
+	}
+
+	if (M == TEXT("set_time_scale")) { SetTimeScale((float)GetNum(P, TEXT("value"), 1)); return Ok(Num(TimeScale)); }
+	if (M == TEXT("pause")) { bPaused = GetBool(P, TEXT("value"), true); return OkTrue(); }
+	if (M == TEXT("set_camera"))
+	{
+		const int32 Mode = (int32)GetNum(P, TEXT("mode"), 1);
+		if (Mode < 1 || Mode > 8) return Fail(TEXT("mode must be 1..8"));
+		PendingCamMode = Mode;
+		return OkTrue();
+	}
+	if (M == TEXT("select"))
+	{
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		SelectUav(Id);
+		return OkTrue();
+	}
+
+	if (M == TEXT("save_screenshot"))
+	{
+		// 保存当前画面（含界面）为 PNG；默认路径 Saved/Shots/api_<时间>.png
+		FString Path;
+		if (!P->TryGetStringField(TEXT("path"), Path) || Path.IsEmpty())
+			Path = FPaths::ProjectSavedDir() / TEXT("Shots") / FString::Printf(TEXT("api_%s.png"), *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+		if (FPaths::IsRelative(Path)) Path = FPaths::ProjectDir() / Path; // 相对路径以工程目录为基准
+		Path = FPaths::ConvertRelativePathToFull(Path);
+		FScreenshotRequest::RequestScreenshot(Path, GetBool(P, TEXT("ui"), true), false);
+		return Ok(MakeShared<FJsonValueString>(Path));
+	}
+
+	return Fail(FString::Printf(TEXT("unknown method '%s'"), *M));
+}
