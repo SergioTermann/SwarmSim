@@ -212,9 +212,10 @@ void ASwarmManager::PhysStep(FUavSim& U, FQuadSetpoint& S)
 	if (!U.Body.bInit || (Pp - U.Body.P).Size() > 0.05) SwarmQuad::Init(U.Body, U.Phys, Pp, -U.Heading); // 首次或被瞬移（重置）
 
 	// 执行器故障：编号对应的电机效能下降（0.55 + 0.45ρ），偏置表现为偏航扰动力矩
+	// （约占偏航控制能力的一成：不加控制时产生明显的偏航漂移，飞控可以压住）
 	for (int32 i = 0; i < 4; ++i) U.Body.Eta[i] = 1.0;
 	if (U.bActuatorFault) U.Body.Eta[U.Id % 4] = 0.55 + 0.45 * U.Rho;
-	S.YawTorqueDist = U.bActuatorFault ? U.Phys.Inertia.Z * 25.0 * (-U.Bias * TP) : 0.0;
+	S.YawTorqueDist = U.bActuatorFault ? U.Phys.Inertia.Z * 2.5 * (-U.Bias * TP) : 0.0;
 
 	double Sigma, TauT;
 	const FVector W = WindAt(U.Body.P, Sigma, TauT);

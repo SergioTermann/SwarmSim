@@ -161,6 +161,8 @@ struct FUavSim
 	FQuadParams Phys;
 	FQuadBody Body;
 	FVector HoldP = FVector::ZeroVector;    // 悬停锚点（物理系）
+	FVector RefPos = FVector::ZeroVector;  // 集群自主：制导层的持续参考位置（仿真米），飞控跟踪它
+	bool bRefInit = false;
 	bool bHoldXY = false, bHoldZ = false;
 	double HoldYaw = 0;                     // 物理系偏航保持
 	bool bHoldYaw = false;

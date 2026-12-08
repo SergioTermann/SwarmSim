@@ -235,24 +235,44 @@ namespace SwarmQuad
 		const FVector Jw = Mul3(P.Inertia, B.W);
 		FVector Tau = Mul3(P.Inertia, Mul3(FVector(28, 28, 12), Ew) + Mul3(FVector(4, 4, 2), B.RateInt)) + FVector::CrossProduct(B.W, Jw);
 
-		// 控制分配：[T, τx, τy, τz] = A·[T1..T4]（X 型，c = kQ/kT）。饱和时先放弃偏航力矩，再整体截断
+		// 控制分配：[T, τx, τy, τz] = A·[T1..T4]（X 型，c = kQ/kT），解析伪逆。
+		// 饱和处理（与 PX4 类似）：优先保证滚转 / 俯仰力矩，其次总推力，最后偏航——
+		//   1) 允许整体平移总推力，使各电机落入 [0, T_max,i]；
+		//   2) 仍不可行时按最大可行比例缩减偏航力矩（二分）；
+		//   3) 偏航为零仍不可行（如单电机效能严重下降），再缩减滚转 / 俯仰力矩。
 		const double c = P.kQ / P.kT;
 		const double Vfac = FMath::Clamp(B.Voltage / P.VFull, 0.5, 1.0);
 		double Tm[4], TmaxI[4];
-		auto Alloc = [&](double Tz)
+		for (int32 i = 0; i < 4; ++i) { const double Wm = P.WMax * Vfac * B.Eta[i]; TmaxI[i] = P.kT * Wm * Wm; }
+		auto Alloc = [&](double Kxy, double Kz)
 		{
 			for (int32 i = 0; i < 4; ++i)
 			{
 				const FVector2D r = MotorPos(P, i);
-				// 伪逆（对称 X 型可解析求逆）
-				Tm[i] = Tcmd / 4.0 + Tau.X / (4.0 * r.Y) - Tau.Y / (4.0 * r.X) + Tz / (4.0 * -MotorSpin(i) * c);
+				Tm[i] = Tcmd / 4.0 + Kxy * (Tau.X / (4.0 * r.Y) - Tau.Y / (4.0 * r.X)) + Kz * Tau.Z / (4.0 * -MotorSpin(i) * c);
 			}
 		};
-		for (int32 i = 0; i < 4; ++i) { const double Wm = P.WMax * Vfac * B.Eta[i]; TmaxI[i] = P.kT * Wm * Wm; }
-		Alloc(Tau.Z);
-		B.bSaturated = false;
-		for (int32 i = 0; i < 4; ++i) if (Tm[i] > TmaxI[i] || Tm[i] < 0) B.bSaturated = true;
-		if (B.bSaturated) Alloc(Tau.Z * 0.2);
+		// 可行性：是否存在整体平移 δ 使 0 ≤ Tm+δ ≤ Tmax；可行时取最接近 0 的 δ（尽量不改变总推力）
+		auto Fit = [&](double Kxy, double Kz, double& Shift) -> bool
+		{
+			Alloc(Kxy, Kz);
+			double Lo = -1e9, Hi = 1e9;
+			for (int32 i = 0; i < 4; ++i) { Lo = FMath::Max(Lo, -Tm[i]); Hi = FMath::Min(Hi, TmaxI[i] - Tm[i]); }
+			if (Lo > Hi) return false;
+			Shift = FMath::Clamp(0.0, Lo, Hi);
+			return true;
+		};
+		double Shift = 0, Kxy = 1, Kz = 1;
+		if (!Fit(1, 1, Shift))
+		{
+			auto Bisect = [&](TFunctionRef<bool(double)> Ok) { double A = 0, Bk = 1; for (int32 k = 0; k < 10; ++k) { const double M = 0.5 * (A + Bk); (Ok(M) ? A : Bk) = M; } return A; };
+			double Tmp;
+			if (Fit(1, 0, Tmp)) Kz = Bisect([&](double K) { return Fit(1, K, Tmp); });
+			else { Kz = 0; Kxy = Bisect([&](double K) { return Fit(K, 0, Tmp); }); }
+			Fit(Kxy, Kz, Shift);
+		}
+		for (int32 i = 0; i < 4; ++i) Tm[i] = FMath::Clamp(Tm[i] + Shift, 0.0, TmaxI[i]);
+		B.bSaturated = Kz < 0.999 || Kxy < 0.999 || FMath::Abs(Shift) > 1e-4 * Tcmd + 1e-6;
 		B.ThrustCmd = Tcmd;
 
 		// ================= 电机一阶动态 =================

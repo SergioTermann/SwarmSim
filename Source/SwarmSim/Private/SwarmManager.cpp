@@ -471,11 +471,30 @@ void ASwarmManager::Step()
 	{
 		if (U.Control == EControl::Auto)
 		{
-			const FVector P0 = U.Pos;
-			DecideState(U); Guidance(U); // 算法层：生成参考轨迹
-			FlyAuto(U, P0);              // 物理层：飞控 + 刚体 + 空气动力跟踪参考
+			// 对照实验：以 -SwarmKinematic 启动时自主个体不经过物理层，直接沿参考轨迹运动（旧版运动学模型）
+			static const bool bKinematic = FParse::Param(FCommandLine::Get(), TEXT("SwarmKinematic"));
+			if (bKinematic)
+			{
+				DecideState(U); Guidance(U);
+				if (U.State != EUavState::Landed) U.Battery -= Dt / 1000.0 * FMath::Square(U.Speed / 30.0) * (U.bInStorm ? 3.0 : 1.0);
+			}
+			else
+			{
+				// 制导层在持续的参考位置上运行（不被跟踪误差带偏），飞控以位置反馈跟踪参考；
+				// 跟不上时（如执行器故障、推力饱和）参考被“牵引绳”拉住，最多领先实际位置 RefLeash
+				const FVector Actual = U.Pos;
+				if (!U.bRefInit || FVector::Dist(U.RefPos, Actual) > 4.0 * RefLeash) U.RefPos = Actual;
+				U.bRefInit = true;
+				U.Pos = U.RefPos;
+				DecideState(U); Guidance(U); // 算法层：推进参考轨迹
+				FVector D = U.Pos - Actual;
+				if (D.Size() > RefLeash) U.Pos = Actual + D.GetSafeNormal() * RefLeash;
+				U.RefPos = U.Pos;
+				FlyAuto(U, Actual);          // 物理层：飞控 + 刚体 + 空气动力跟踪参考
+				if (!U.IsAirborne()) U.RefPos = U.Pos;
+			}
 		}
-		else QuadStep(U);
+		else { U.bRefInit = false; QuadStep(U); }
 		Detect(U);
 	}
 	UpdateDrops(Dt);

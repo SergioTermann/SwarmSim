@@ -114,6 +114,8 @@ public:
 	bool bOmniscient = false;
 	bool bShowPackets = true;
 	bool bShowForces = true; // 选中无人机的受力矢量（推力 / 风 / 阻力 / 下洗）
+	/** 自主个体参考位置最多领先实际位置的距离（仿真米；125 = 实验室 0.25 m） */
+	static constexpr double RefLeash = 125.0;
 
 	int32 PendingCamMode = -1; // UDP 指令请求的相机模式（1..8）
 	FVector LastEventPos = FVector::ZeroVector; // m
