@@ -198,8 +198,9 @@ namespace SwarmQuad
 			}
 			const FVector Ev = Vsp - B.V;
 			B.VelErr = (S.Mode == FQuadSetpoint::EMode::Trajectory ? S.V - B.V : Ev).Size();
-			Acc = Ev * 4.0 + B.VelInt;
-			B.VelInt = ClampVec(B.VelInt + Ev * (1.5 * Dt), 3.0);
+			// 速度环 PI：竖直通道增益更高（抵抗下洗、地面效应、载荷变化等推力扰动）
+			Acc = Ev * FVector(4.0, 4.0, 6.0) + B.VelInt;
+			B.VelInt = ClampVec(B.VelInt + Ev * FVector(1.5, 1.5, 4.0) * Dt, 4.0);
 
 			// 期望推力矢量（倾角限幅：保证垂向分量，水平分量按最大倾角截断）
 			FVector F = (Acc + FVector(0, 0, G)) * m;
@@ -299,7 +300,7 @@ namespace SwarmQuad
 			B.GroundEffect = FMath::Clamp(1.0 / FMath::Max(Den, 0.6), 1.0, 1.6);
 		}
 		// 下洗：上方来流等效于爬升入流，按动量理论降低推力
-		B.DownwashFactor = FMath::Clamp(1.0 - 0.45 * B.DownwashW / Vh, 0.5, 1.0);
+		B.DownwashFactor = FMath::Clamp(1.0 - 0.35 * B.DownwashW / Vh, 0.6, 1.0);
 		double OmSum = 0, Tsum = 0;
 		FVector Mrot = FVector::ZeroVector;
 		double Hr = 0, Pmech = 0;

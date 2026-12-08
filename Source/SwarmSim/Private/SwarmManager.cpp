@@ -26,7 +26,7 @@ namespace
 	}
 	double Dist2D(const FVector& A, const FVector& B) { return FVector::Dist2D(A, B); }
 	FVector Flat(const FVector& V) { return FVector(V.X, V.Y, 0); }
-	FVector Vel(const FUavSim& U) { return U.Control != EControl::Auto ? U.QVel : FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate); }
+	FVector Vel(const FUavSim& U) { return U.Control != EControl::Auto ? U.QVel : FVector(FMath::Cos(U.Course) * U.Speed, FMath::Sin(U.Course) * U.Speed, U.ClimbRate); }
 }
 
 ASwarmManager::ASwarmManager()
@@ -72,6 +72,25 @@ FVector ASwarmManager::BasePosM() const
 {
 	const FVector2D B = ASwarmTerrain::BasePos();
 	return FVector(B.X, B.Y, ASwarmTerrain::HeightAt(B.X, B.Y));
+}
+
+FVector ASwarmManager::PadPos(int32 Id) const
+{
+	// 起降区 8×8 充电垫（间距 160 仿真米 ≈ 0.32 m），避开地面站三脚架；每架无人机固定一个停机位
+	static TArray<FVector2D> Pads;
+	if (Pads.Num() == 0)
+	{
+		const FVector2D Mast(-90, 40);
+		for (int32 j = 0; j < 8; ++j)
+			for (int32 i = 0; i < 8; ++i)
+			{
+				const FVector2D P(-560 + i * 160, -560 + j * 160);
+				if (FVector2D::Distance(P, Mast) > 170) Pads.Add(P);
+			}
+	}
+	const FVector B = BasePosM();
+	const FVector2D& P = Pads[FMath::Abs(Id) % Pads.Num()];
+	return FVector(B.X + P.X, B.Y + P.Y, B.Z);
 }
 
 FString ASwarmManager::UavName(int32 i) const { return Uavs.IsValidIndex(i) ? Uavs[i].Name : FString(TEXT("-")); }
@@ -217,10 +236,8 @@ void ASwarmManager::ResetScenario()
 	for (int32 k = 0; k < N; ++k)
 	{
 		FUavSim& U = Uavs[LaunchOrder[k]];
-		const double A = k * 2 * PI / 16 + (k / 16) * 0.2;
-		const double R = 22 + (k / 16) * 18;
-		U.Pos = Base + FVector(FMath::Cos(A) * R, FMath::Sin(A) * R, 2.5);
-		U.Heading = WrapPi(A + PI * 0.5);
+		U.Pos = PadPos(U.Id) + FVector(0, 0, 2.5);
+		U.Heading = FMath::Atan2(Base.Y - U.Pos.Y, Base.X - U.Pos.X) + PI; // 机头朝外
 		U.PrevPos = U.Pos; U.PrevHeading = U.Heading;
 		U.Speed = 0;
 		U.LandedTimer = 2.0 + k * 0.55;
@@ -1019,7 +1036,7 @@ void ASwarmManager::DecideState(FUavSim& U)
 			if (U.Role == EUavRole::Delivery) U.Payload = 2;
 			U.bActuatorFault = false; U.Rho = 1; U.Bias = 0; U.bCommFault = false;
 			U.State = EUavState::Assemble;
-			U.Speed = 18; U.ClimbRate = 6;
+			U.Speed = 0; U.ClimbRate = 6; U.Course = U.Heading;
 		}
 		return;
 	}
@@ -1116,10 +1133,10 @@ void ASwarmManager::Guidance(FUavSim& U)
 		const double Gz = GroundZ(U.Pos.X, U.Pos.Y);
 		if (U.Pos.Z > Gz + 12.0) // 起落架高度 0.02 m = 10 仿真米
 		{
-			U.Speed = FMath::Max(14.0, U.Speed - 2.0 * Dt);
+			U.Speed = FMath::Max(0.0, U.Speed - 4.0 * Dt);
 			U.ClimbRate = -5.0; U.TurnRate *= 0.98;
 			U.Heading += U.TurnRate * Dt;
-			U.Pos += FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate) * Dt;
+			U.Pos += FVector(FMath::Cos(U.Course) * U.Speed, FMath::Sin(U.Course) * U.Speed, U.ClimbRate) * Dt;
 			if (U.Pos.Z <= Gz + 12.0)
 			{
 				U.Pos.Z = Gz + 10.0; U.Speed = 0; U.ClimbRate = 0; U.TurnRate = 0;
@@ -1135,6 +1152,8 @@ void ASwarmManager::Guidance(FUavSim& U)
 	double Agl = RoleAgl(U.Role) + U.Group * 18.0;
 	double Vd = 32;
 	double WGoal = 1.0, WForm = 1.0;
+	bool bArrive = false;      // 点目标：接近时减速并悬停（多旋翼），而不是绕点盘旋
+	double VFollow = -1;       // 编队跟随：期望速度大小（领机速度 + 槽位误差修正）
 	auto Orbit = [&](const FVector& C, double R, double Lead) -> FVector
 	{
 		const double A = FMath::Atan2(U.Pos.Y - C.Y, U.Pos.X - C.X) + Lead;
@@ -1144,13 +1163,18 @@ void ASwarmManager::Guidance(FUavSim& U)
 	switch (U.State)
 	{
 	case EUavState::Assemble:
-		Goal = (G.bDeparted && Head) ? Head->Pos : Orbit(G.Rally, 260, 0.7);
-		Vd = (G.bDeparted && Head) ? 40 : 28;
+		if (G.bDeparted && Head) { Goal = Head->Pos; Vd = 40; }
+		else
+		{
+			// 集结点周围分散悬停（黄金角分布），等待子群出发
+			const double A = U.Id * 2.39996, R = 180.0 + (U.Id % 3) * 70.0;
+			Goal = G.Rally + FVector(FMath::Cos(A) * R, FMath::Sin(A) * R, 0); Vd = 28; bArrive = true;
+		}
 		break;
 	case EUavState::Formation:
 		if (U.bHead || !Head)
 		{
-			if (!G.bDeparted) { Goal = Orbit(G.Rally, 320, 0.6); Vd = 26; }
+			if (!G.bDeparted) { Goal = G.Rally; Vd = 26; bArrive = true; }
 			else if (!G.bArrived) { Goal = G.AreaCenter; Vd = 29; }
 			else { Goal = Orbit(G.AreaCenter, 520, 0.55); Vd = 28; }
 		}
@@ -1158,10 +1182,11 @@ void ASwarmManager::Guidance(FUavSim& U)
 		{
 			Goal = SlotPos(U);
 			const FVector Fwd(FMath::Cos(Head->Heading), FMath::Sin(Head->Heading), 0);
-			const double Along = FVector::DotProduct(Goal - U.Pos, Fwd);
-			Vd = FMath::Clamp(Head->Speed + Along * 0.04, 20.0, 46.0);
 			U.SlotErr = FVector::Dist(Goal, U.Pos);
 			WForm = U.Strategy == EStrategy::Cooperate ? 1.0 : 0.55;
+			// 编队跟随：v = v_领机 + k·(槽位 − 位置)；领机悬停时跟随机也能停在槽位上
+			VFollow = FMath::Min((Flat(Vel(*Head)) + Flat(Goal - U.Pos) * (0.15 * WForm)).Size(), 46.0);
+			Vd = 46;
 			Agl += (U.SlotIndex + 1) / 2 * 10.0;
 		}
 		break;
@@ -1178,7 +1203,7 @@ void ASwarmManager::Guidance(FUavSim& U)
 			break;
 		case ETaskType::Deliver:
 		{
-			Goal = U.TaskPos;
+			Goal = U.TaskPos; bArrive = true;
 			const double D = Dist2D(U.Pos, Goal);
 			if (D < 1100) Agl = 120;
 			Vd = D < 600 ? 24 : 36;
@@ -1190,13 +1215,13 @@ void ASwarmManager::Guidance(FUavSim& U)
 			break;
 		}
 		case ETaskType::RelayHold:
-			Goal = Orbit(U.HoldPos, 280, 0.6); Vd = 27; Agl = RoleAgl(EUavRole::Relay);
+			Goal = U.HoldPos; Vd = 27; Agl = RoleAgl(EUavRole::Relay); bArrive = true;
 			break;
 		case ETaskType::Escort:
 		{
 			FVector C = FVector::ZeroVector; int32 Nn = 0;
 			for (const FUavSim& O : Uavs) if (O.Group == U.Group && O.bInInterference && O.IsActive()) { C += O.Pos; Nn++; }
-			Goal = Nn ? C / Nn : G.AreaCenter; Vd = 38;
+			Goal = Nn ? C / Nn : G.AreaCenter; Vd = 38; bArrive = true;
 			break;
 		}
 		default: break;
@@ -1204,7 +1229,7 @@ void ASwarmManager::Guidance(FUavSim& U)
 		break;
 	case EUavState::Isolated:
 		Goal = U.LastHeadPos.IsNearlyZero() ? G.AreaCenter : U.LastHeadPos;
-		Agl += 220; Vd = 34;
+		Agl += 220; Vd = 34; bArrive = true;
 		break;
 	case EUavState::Migrating:
 		Goal = Head ? Head->Pos : G.AreaCenter; Vd = 40;
@@ -1212,8 +1237,8 @@ void ASwarmManager::Guidance(FUavSim& U)
 	case EUavState::Returning:
 	{
 		const FVector B = BasePosM();
-		const FVector2D Park(FMath::Cos(U.Id * 0.7) * 35.0, FMath::Sin(U.Id * 0.7) * 35.0);
-		Goal = B + FVector(Park.X, Park.Y, 0);
+		Goal = PadPos(U.Id);
+		bArrive = true;
 		const double D = Dist2D(U.Pos, Goal);
 		Vd = D < 700 ? 20 : 36;
 		if (D < 1300) Agl = FMath::Lerp(15.0, 180.0, FMath::Clamp((D - 120) / 1180.0, 0.0, 1.0));
@@ -1231,8 +1256,15 @@ void ASwarmManager::Guidance(FUavSim& U)
 	default: break;
 	}
 
-	// ---- 期望方向合成：目标 + 预测式分离 + 速度一致 + 已知风险避障 ----
+	// 目标保持在防护网内
+	const double GoalLim = ASwarmTerrain::NetHalf - 300.0;
+	Goal.X = FMath::Clamp(Goal.X, -GoalLim, GoalLim); Goal.Y = FMath::Clamp(Goal.Y, -GoalLim, GoalLim);
+
+	// ---- 期望方向合成：目标 + 预测式分离 + 速度一致 + 已知风险避障 + 防护网 ----
+	// 点目标：靠近时目标吸引按距离减弱（弹簧式），使相邻个体的分离在悬停时占主导
+	if (bArrive) WGoal *= FMath::Clamp(Dist2D(Goal, U.Pos) / 300.0, 0.0, 1.0);
 	FVector Dir = Flat(Goal - U.Pos).GetSafeNormal() * WGoal * WForm;
+	FVector Extra = FVector::ZeroVector; // 分离 / 避障 / 防护网（悬停时也要响应）
 	if (U.State == EUavState::Formation && !U.bHead && Head)
 	{
 		Dir = Flat(Goal - U.Pos).GetSafeNormal() * FMath::Clamp(U.SlotErr / 150.0, 0.3, 1.0) + Flat(Vel(*Head)).GetSafeNormal() * 0.7;
@@ -1242,9 +1274,23 @@ void ASwarmManager::Guidance(FUavSim& U)
 	for (const FUavSim& O : Uavs)
 	{
 		if (O.Id == U.Id || !O.IsAirborne()) continue;
+		// 预测式分离：竖直方向按 1/3 计距（椭球安全区，约 0.32 m × 1 m），避免上下叠飞时被下洗压低
 		const FVector Rel = Pi - (O.Pos + Vel(O) * Tau);
-		const double D = Rel.Size();
-		if (D < 160 && D > 0.1) Dir += Flat(Rel).GetSafeNormal() * (160 - D) / 160 * 2.5; // 预测式分离半径
+		const double D = FVector(Rel.X, Rel.Y, Rel.Z / 3.0).Size();
+		// 当前距离过近（桨尖接触约 0.19 m）时分离权重随距离平方增大
+		const double Dn = FVector(U.Pos.X - O.Pos.X, U.Pos.Y - O.Pos.Y, (U.Pos.Z - O.Pos.Z) / 3.0).Size();
+		if (Dn < 180 && Dn > 0.1)
+		{
+			FVector Away = Flat(U.Pos - O.Pos).GetSafeNormal();
+			if (Away.IsNearlyZero()) Away = FVector(FMath::Cos(U.Id * 2.4), FMath::Sin(U.Id * 2.4), 0);
+			Extra += Away * 10.0 * FMath::Square((180 - Dn) / 180);
+		}
+		if (D < 160 && D > 0.1)
+		{
+			FVector Away = Flat(Rel).GetSafeNormal();
+			if (Away.IsNearlyZero()) Away = FVector(FMath::Cos(U.Id * 2.4), FMath::Sin(U.Id * 2.4), 0); // 正上下方：按编号错开
+			Extra += Away * (160 - D) / 160 * 2.5;
+		}
 	}
 	if (U.Strategy == EStrategy::Cooperate && U.State == EUavState::Formation)
 	{
@@ -1266,12 +1312,23 @@ void ASwarmManager::Guidance(FUavSim& U)
 		FVector Tan(-Away.Y, Away.X, 0);
 		if (FVector::DotProduct(Tan, Flat(Goal - U.Pos)) < 0) Tan = -Tan;
 		const double S = FMath::Clamp((R + 500 - D) / 500.0, 0.0, 2.0) * (Hz.Type == EHazardType::Storm ? 3.0 : 1.5);
-		Dir += Away * S + Tan * S * 0.9;
+		Extra += Away * S + Tan * S * 0.9;
 		if (D < R + 150) U.bAvoiding = true;
 	}
+	// 防护网：靠近网面时向内推
+	const double NetIn = ASwarmTerrain::NetHalf - 350.0;
+	if (FMath::Abs(U.Pos.X) > NetIn) Extra.X -= FMath::Sign(U.Pos.X) * (FMath::Abs(U.Pos.X) - NetIn) / 120.0;
+	if (FMath::Abs(U.Pos.Y) > NetIn) Extra.Y -= FMath::Sign(U.Pos.Y) * (FMath::Abs(U.Pos.Y) - NetIn) / 120.0;
+	Dir += Extra;
 	if (Dir.IsNearlyZero()) Dir = FVector(FMath::Cos(U.Heading), FMath::Sin(U.Heading), 0);
 	Dir = Dir.GetSafeNormal();
 	U.DesiredDir = Dir;
+
+	// 期望速度大小：点目标接近时线性减速（制动距离约 0.6 m），编队跟随按领机速度；需要分离 / 避障时仍保持一定速度
+	double Vt = Vd;
+	if (VFollow >= 0) Vt = VFollow;
+	else if (bArrive) Vt = Vd * FMath::Clamp(Dist2D(Goal, U.Pos) / 300.0, 0.0, 1.0);
+	Vt = FMath::Max(Vt, FMath::Min(Vd, Extra.Size() * Vd));
 
 	// ---- 地形跟随（前视） ----
 	const FVector Fwd(FMath::Cos(U.Heading), FMath::Sin(U.Heading), 0);
@@ -1283,18 +1340,24 @@ void ASwarmManager::Guidance(FUavSim& U)
 	}
 	const double AltD = Hz + Agl;
 
-	// ---- 固定翼运动学：转弯率受限（含执行器有效因子 rho 与偏置故障） ----
-	const double PsiD = FMath::Atan2(Dir.Y, Dir.X);
-	const double Err = WrapPi(PsiD - U.Heading);
-	U.HeadingErr = FMath::Abs(Err);
-	const double WMax = 9.81 * FMath::Tan(FMath::DegreesToRadians(42.0)) / FMath::Max(U.Speed, 12.0) * U.Rho;
-	const double Cmd = FMath::Clamp(1.3 * Err, -WMax, WMax) + U.Bias;
+	// ---- 多旋翼运动学：水平速度矢量按加速度上限趋近期望速度（可横移、可悬停，不绕圈）；
+	//      机头在运动时转向运动方向，偏航角速度上限约 90°/s（实验室时间）；执行器故障按 ρ 降低加速度与偏航能力，偏置产生偏航漂移 ----
+	const FVector Vcur(FMath::Cos(U.Course) * U.Speed, FMath::Sin(U.Course) * U.Speed, 0);
+	FVector DV = Dir * Vt - Vcur;
+	const double AMax = 6.0 * (0.5 + 0.5 * U.Rho); // 仿真米/仿真秒²（≈ 0.43 m/s² 实验室）
+	if (DV.Size() > AMax * Dt) DV = DV.GetSafeNormal() * AMax * Dt;
+	const FVector Vn = Vcur + DV;
+	U.Speed = Vn.Size();
+	if (U.Speed > 1e-3) U.Course = FMath::Atan2(Vn.Y, Vn.X);
+	U.HeadingErr = (Vt > 3.0 && U.Speed > 3.0) ? FMath::Abs(WrapPi(FMath::Atan2(Dir.Y, Dir.X) - U.Course)) : 0.0;
+	const double Err = U.Speed > 3.0 ? WrapPi(U.Course - U.Heading) : 0.0;
+	const double WMax = FMath::DegreesToRadians(90.0) / SwarmLab::SimPerLab * U.Rho;
+	const double Cmd = FMath::Clamp(0.8 * Err, -WMax, WMax) + U.Bias;
 	U.TurnRate += (Cmd - U.TurnRate) * FMath::Min(1.0, Dt * 3.0);
 	U.Heading = WrapPi(U.Heading + U.TurnRate * Dt);
-	U.Speed += FMath::Clamp(Vd - U.Speed, -3.0 * Dt, 3.0 * Dt);
 	const double ClimbD = FMath::Clamp((AltD - U.Pos.Z) * 0.35, -7.0, 9.0);
 	U.ClimbRate += (ClimbD - U.ClimbRate) * FMath::Min(1.0, Dt * 2.0);
-	U.Pos += FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate) * Dt;
+	U.Pos += FVector(Vn.X, Vn.Y, U.ClimbRate) * Dt;
 	const double Floor = GroundZ(U.Pos.X, U.Pos.Y) + (U.State == EUavState::Returning ? 2.0 : 25.0);
 	if (U.Pos.Z < Floor && U.State != EUavState::Assemble) { U.Pos.Z = Floor; U.ClimbRate = FMath::Max(U.ClimbRate, 1.0); }
 	if (U.Pos.Z < GroundZ(U.Pos.X, U.Pos.Y) + 1.0) U.Pos.Z = GroundZ(U.Pos.X, U.Pos.Y) + 1.0;

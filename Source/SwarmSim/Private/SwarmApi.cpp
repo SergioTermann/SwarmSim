@@ -209,7 +209,7 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		O->SetStringField(TEXT("control"), ControlKey(U.Control));
 		O->SetStringField(TEXT("state"), StateKey(U.Shown()));
 		O->SetField(TEXT("position"), Vec(ToLab(FVector(U.Pos.X, U.Pos.Y, U.Pos.Z - GroundZ(U.Pos.X, U.Pos.Y)))));
-		const FVector V = U.Control == EControl::Auto ? FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate) : U.QVel;
+		const FVector V = U.Control == EControl::Auto ? FVector(FMath::Cos(U.Course) * U.Speed, FMath::Sin(U.Course) * U.Speed, U.ClimbRate) : U.QVel;
 		O->SetField(TEXT("velocity"), Vec(V * SwarmLab::LenScale * SwarmLab::SimPerLab));
 		O->SetNumberField(TEXT("yaw"), FMath::RoundToDouble(FMath::RadiansToDegrees(U.Heading) * 10) / 10);
 		O->SetNumberField(TEXT("battery"), FMath::RoundToDouble(U.Battery * 1000) / 1000);

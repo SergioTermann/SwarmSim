@@ -79,7 +79,8 @@ struct FUavSim
 
 	// 连续状态
 	FVector Pos = FVector::ZeroVector;   // m
-	double Heading = 0;                   // rad
+	double Heading = 0;                   // rad（机头朝向）
+	double Course = 0;                    // rad（水平运动方向；多旋翼可与机头不一致）
 	double Speed = 30;                    // m/s
 	double ClimbRate = 0;                 // m/s
 	double TurnRate = 0;                  // rad/s

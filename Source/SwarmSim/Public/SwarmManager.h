@@ -123,6 +123,8 @@ public:
 	FString LastEventText;
 
 	FVector BasePosM() const;
+	/** 每架无人机在起降区的固定停机位（充电垫） */
+	FVector PadPos(int32 Id) const;
 	FVector UavRenderPos(int32 i) const; // cm（插值后）
 	double GroundZ(double X, double Y) const;
 	FString UavName(int32 i) const;

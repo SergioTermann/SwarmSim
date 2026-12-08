@@ -44,7 +44,7 @@ bool ASwarmManager::SetControl(int32 Id, EControl Mode)
 		if (U.Control == EControl::Auto)
 		{
 			// 从集群自主切出：释放任务与簇首身份，保留当前速度
-			U.QVel = U.IsAirborne() ? FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate) : FVector::ZeroVector;
+			U.QVel = U.IsAirborne() ? FVector(FMath::Cos(U.Course) * U.Speed, FMath::Sin(U.Course) * U.Speed, U.ClimbRate) : FVector::ZeroVector;
 			if (U.Task == ETaskType::Deliver && Sites.IsValidIndex(U.TaskIndex)) Sites[U.TaskIndex].Inflight = FMath::Max(0, Sites[U.TaskIndex].Inflight - U.AssignedKits);
 			U.Task = ETaskType::None; U.TaskIndex = -1; U.AssignedKits = 0;
 			if (U.bHead) { U.bHead = false; Groups[U.Group].Head = -1; }
@@ -64,7 +64,8 @@ bool ASwarmManager::SetControl(int32 Id, EControl Mode)
 		else
 		{
 			U.State = EUavState::Formation;
-			U.Speed = FMath::Max(18.0, FVector2D(U.QVel.X, U.QVel.Y).Size());
+			U.Speed = FVector2D(U.QVel.X, U.QVel.Y).Size();
+			U.Course = U.Speed > 1e-3 ? FMath::Atan2(U.QVel.Y, U.QVel.X) : U.Heading;
 			U.ClimbRate = U.QVel.Z;
 		}
 		Log(ESwarmEventKind::Org, FString::Printf(TEXT("%s 交还集群自主控制"), *U.Name), &U.Pos);
@@ -211,10 +212,10 @@ void ASwarmManager::PhysStep(FUavSim& U, FQuadSetpoint& S)
 	const FVector Pp = SwarmQuad::ToPhys(U.Pos);
 	if (!U.Body.bInit || (Pp - U.Body.P).Size() > 0.05) SwarmQuad::Init(U.Body, U.Phys, Pp, -U.Heading); // 首次或被瞬移（重置）
 
-	// 执行器故障：编号对应的电机效能下降（0.55 + 0.45ρ），偏置表现为偏航扰动力矩
-	// （约占偏航控制能力的一成：不加控制时产生明显的偏航漂移，飞控可以压住）
+	// 执行器故障：编号对应电机的最大推力降为 (0.7 + 0.3ρ)（部分失效：仍能悬停，机动时易饱和），
+	// 偏置表现为偏航扰动力矩（约占偏航控制能力的一成：不加控制时产生明显的偏航漂移，飞控可以压住）
 	for (int32 i = 0; i < 4; ++i) U.Body.Eta[i] = 1.0;
-	if (U.bActuatorFault) U.Body.Eta[U.Id % 4] = 0.55 + 0.45 * U.Rho;
+	if (U.bActuatorFault) U.Body.Eta[U.Id % 4] = FMath::Sqrt(0.7 + 0.3 * U.Rho); // Eta 作用于最高转速，推力 ∝ Eta²
 	S.YawTorqueDist = U.bActuatorFault ? U.Phys.Inertia.Z * 2.5 * (-U.Bias * TP) : 0.0;
 
 	double Sigma, TauT;
@@ -249,7 +250,7 @@ void ASwarmManager::FlyAuto(FUavSim& U, const FVector& P0)
 	FQuadSetpoint S;
 	S.Mode = FQuadSetpoint::EMode::Trajectory;
 	S.P = SwarmQuad::ToPhys(U.Pos);
-	S.V = SwarmQuad::VelToPhys(FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate));
+	S.V = SwarmQuad::VelToPhys(FVector(FMath::Cos(U.Course) * U.Speed, FMath::Sin(U.Course) * U.Speed, U.ClimbRate));
 	S.Yaw = -U.Heading;
 	U.Pos = P0;
 	PhysStep(U, S);
@@ -391,6 +392,7 @@ void ASwarmManager::QuadStep(FUavSim& U)
 	// 供算法 / 界面使用的运动学量（仿真单位）
 	U.Heading = -SwarmQuad::Euler(B.Q).Z;
 	U.Speed = FVector2D(U.QVel.X, U.QVel.Y).Size();
+	if (U.Speed > 1e-3) U.Course = FMath::Atan2(U.QVel.Y, U.QVel.X);
 	U.ClimbRate = U.QVel.Z;
 	U.TurnRate = -B.W.Z / TP;
 
