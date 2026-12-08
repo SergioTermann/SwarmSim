@@ -244,11 +244,11 @@ void ASwarmManager::DrawOverlays()
 		const FVector P = UavRenderPos(i);
 		if (U.bHead && U.IsAirborne())
 		{
-			const FLinearColor C = Groups[U.Group].Color * 3.f;
-			AirCircle(P, 17000, C, 2.0f, 6, 0);
-			AirCircle(P + FVector(0, 0, 7000), 10000, C, 1.6f, 3, 0);
+			// 簇首：细圆环（子群颜色，低亮度，不加多边形框），配一条淡的投影虚线
+			const FLinearColor C = Groups[U.Group].Color * 1.1f;
+			AirCircle(P, 11000, C, 1.1f, 64, 0);
 			const double Gz = GroundZ(U.Pos.X, U.Pos.Y) * 100;
-			for (double z = P.Z; z > Gz; z -= 4000) Line(FVector(P.X, P.Y, z), FVector(P.X, P.Y, FMath::Max(Gz, z - 2000)), C * 0.3f, 1.0f);
+			for (double z = P.Z; z > Gz; z -= 4000) Line(FVector(P.X, P.Y, z), FVector(P.X, P.Y, FMath::Max(Gz, z - 1500)), C * 0.25f, 0.8f);
 		}
 		if (U.Task == ETaskType::Deliver && Sites.IsValidIndex(U.TaskIndex))
 		{
@@ -277,8 +277,8 @@ void ASwarmManager::DrawOverlays()
 	{
 		const FUavSim& U = Uavs[Selected];
 		const FVector P = UavRenderPos(Selected);
-		const double Pul = 1.0 + 0.15 * FMath::Sin(T * 6);
-		AirCircle(P, 14000 * Pul, FLinearColor::White * 4.f, 2.0f, 24, 1);
+		// 选中：细白圆环，不脉动、不泛光
+		AirCircle(P, 9000, FLinearColor(0.95f, 0.97f, 1.f) * 1.2f, 1.1f, 64, 1);
 		if (U.IsAirborne())
 		{
 			const double R = (U.Role == EUavRole::Relay ? 2600.0 : 1500.0) * (U.bCommFault ? 0.35 : 1.0);
