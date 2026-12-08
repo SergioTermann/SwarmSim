@@ -34,6 +34,7 @@ public:
 
 	bool bShowHud = true;
 	bool bShowHelp = false;
+	int32 InfoPanel = 0; // 右侧信息面板：0 飞行器动力学 / 1 画中画 / 2 关闭（P 键循环）
 	FString Toast;
 	double ToastTime = -100;
 	double RealTime = 0;
@@ -70,7 +71,7 @@ protected:
 	void EvStorm(); void EvIntf(); void EvFault(); void EvComm(); void EvSite(); void EvRandom();
 	void CycleQuality(); int32 Quality = 1;
 	void ResetSim(); void Click(); void WheelUp(); void WheelDown(); void Quit();
-	void TogglePilot(); void ToggleSetupKey(); void EnterKey(); void ReleaseApi();
+	void TogglePilot(); void ToggleSetupKey(); void EnterKey(); void ReleaseApi(); void ToggleForces();
 	bool bPausedBeforeSetup = false;
 	bool bSetupPending = true;
 };

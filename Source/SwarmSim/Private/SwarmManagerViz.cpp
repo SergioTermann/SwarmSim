@@ -1,5 +1,6 @@
 // 三维态势叠加绘制 + UDP 算法接口
 #include "SwarmManager.h"
+#include "SwarmDynamics.h"
 #include "SwarmTerrain.h"
 #include "Components/LineBatchComponent.h"
 #include "Engine/World.h"
@@ -282,6 +283,42 @@ void ASwarmManager::DrawOverlays()
 		{
 			const double R = (U.Role == EUavRole::Relay ? 2600.0 : 1500.0) * (U.bCommFault ? 0.35 : 1.0);
 			AirCircle(P, R * 100, FLinearColor(0.6f, 0.9f, 1.f) * 0.5f, 1.0f, 96, 0);
+		}
+		// 受力可视化：各旋翼推力矢量（沿机体 z 轴，饱和变红）、机体处风速、气动阻力、下洗来源
+		if (bShowForces && U.IsAirborne() && U.Body.bInit)
+		{
+			const double CmPerM = 100.0 / SwarmLab::LenScale; // 实验室 1 m → 引擎厘米
+			const FRotator Rot = SwarmQuad::ToRotator(U.Body.Q);
+			const FVector Up = Rot.RotateVector(FVector::UpVector);
+			auto Arrow = [&](const FVector& A, const FVector& B, const FLinearColor& C, float Px)
+			{
+				Line(A, B, C, Px, 1);
+				const FVector D = B - A;
+				const double L = D.Size();
+				if (L < 1) return;
+				const FVector Dn = D / L;
+				FVector Side = FVector::CrossProduct(Dn, (CamLoc - B).GetSafeNormal()).GetSafeNormal();
+				const double H = FMath::Min(L * 0.3, 2500.0);
+				Line(B, B - Dn * H + Side * H * 0.5, C, Px, 1);
+				Line(B, B - Dn * H - Side * H * 0.5, C, Px, 1);
+			};
+			for (int32 k = 0; k < 4; ++k)
+			{
+				const FVector2D Mp = SwarmQuad::MotorPos(U.Phys, k);
+				const FVector Base = P + Rot.RotateVector(FVector(Mp.X, -Mp.Y, U.Phys.RotorH) * CmPerM);
+				const double Frac = U.Body.T[k] / FMath::Max(U.Phys.kT * U.Phys.WMax * U.Phys.WMax, 1e-6);
+				const FLinearColor C = Frac > 0.92 ? FLinearColor(3.f, 0.3f, 0.2f) : FLinearColor(0.2f, 2.2f, 0.5f);
+				Arrow(Base, Base + Up * (U.Body.T[k] * 0.25 * CmPerM), C, 2.2f);
+			}
+			const FVector Wd(U.Body.Wind.X, -U.Body.Wind.Y, U.Body.Wind.Z);
+			if (Wd.Size() > 0.03) Arrow(P + FVector(0, 0, 3000), P + FVector(0, 0, 3000) + Wd * (0.3 * CmPerM), FLinearColor(0.2f, 1.2f, 3.f), 2.0f);
+			const FVector Dg(U.Body.Drag.X, -U.Body.Drag.Y, U.Body.Drag.Z);
+			if (Dg.Size() > 0.004) Arrow(P, P + Dg * (1.5 * CmPerM), FLinearColor(3.f, 1.2f, 0.1f), 2.0f);
+			if (Uavs.IsValidIndex(U.Body.DownwashFrom))
+			{
+				const FVector Src = UavRenderPos(U.Body.DownwashFrom);
+				for (int32 k = 0; k < 8; ++k) Line(FMath::Lerp(Src, P, k / 8.0), FMath::Lerp(Src, P, (k + 0.5) / 8.0), FLinearColor(0.8f, 0.4f, 2.5f), 1.6f, 1);
+			}
 		}
 	}
 

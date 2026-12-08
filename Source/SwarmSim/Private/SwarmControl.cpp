@@ -51,7 +51,8 @@ bool ASwarmManager::SetControl(int32 Id, EControl Mode)
 			U.State = U.IsAirborne() ? EUavState::External : EUavState::Landed;
 			U.bAvoiding = false;
 		}
-		U.bCmdPos = false; U.CmdVelUntil = 0; U.bLandCmd = false; U.bCmdYaw = false; U.CmdYawRate = 0;
+		U.bCmdPos = false; U.CmdVelUntil = 0; U.bLandCmd = false; U.bCmdYaw = false; U.CmdYawRate = 0; U.bCmdAtt = false;
+		U.bHoldXY = U.bHoldZ = U.bHoldYaw = false;
 		U.ManualIn = FVector::ZeroVector; U.ManualYaw = 0; U.bArrived = true;
 		U.Control = Mode;
 		Log(ESwarmEventKind::Org, FString::Printf(TEXT("%s 切换为%s"), *U.Name, Mode == EControl::Api ? TEXT("外部 API 控制") : TEXT("手动驾驶")), &U.Pos);
@@ -82,7 +83,7 @@ bool ASwarmManager::CmdTakeoff(int32 Id, double AltLab)
 {
 	if (!EnsureExternal(this, Id)) return false;
 	FUavSim& U = Uavs[Id];
-	U.bCmdPos = true; U.bLandCmd = false; U.bCmdYaw = false; U.CmdYawRate = 0; U.CmdVelUntil = 0;
+	U.bCmdPos = true; U.bLandCmd = false; U.bCmdYaw = false; U.CmdYawRate = 0; U.CmdVelUntil = 0; U.bCmdAtt = false;
 	U.CmdPos = FVector(U.Pos.X, U.Pos.Y, GroundZ(U.Pos.X, U.Pos.Y) + FMath::Clamp(AltLab, 0.2, 4.0) / LS);
 	U.CmdSpeed = LabSpeedToSim(0.8);
 	U.bArrived = false;
@@ -93,7 +94,7 @@ bool ASwarmManager::CmdLand(int32 Id)
 {
 	if (!EnsureExternal(this, Id)) return false;
 	FUavSim& U = Uavs[Id];
-	U.bLandCmd = true; U.bCmdPos = false; U.CmdVelUntil = 0; U.CmdYawRate = 0; U.bArrived = false;
+	U.bLandCmd = true; U.bCmdPos = false; U.CmdVelUntil = 0; U.CmdYawRate = 0; U.bArrived = false; U.bCmdAtt = false;
 	return true;
 }
 
@@ -101,7 +102,7 @@ bool ASwarmManager::CmdHover(int32 Id)
 {
 	if (!EnsureExternal(this, Id)) return false;
 	FUavSim& U = Uavs[Id];
-	U.bLandCmd = false; U.bCmdPos = false; U.CmdVelUntil = 0; U.CmdYawRate = 0; U.bArrived = true;
+	U.bLandCmd = false; U.bCmdPos = false; U.CmdVelUntil = 0; U.CmdYawRate = 0; U.bArrived = true; U.bCmdAtt = false;
 	return true;
 }
 
@@ -113,7 +114,7 @@ bool ASwarmManager::CmdMoveTo(int32 Id, const FVector& PosLab, double SpeedLab, 
 	FVector P = FromLab(PosLab);
 	P.X = FMath::Clamp(P.X, -Lim, Lim); P.Y = FMath::Clamp(P.Y, -Lim, Lim);
 	P.Z = FMath::Clamp(P.Z, 40.0, ASwarmTerrain::NetHeight - 200);
-	U.CmdPos = P; U.bCmdPos = true; U.bLandCmd = false; U.CmdVelUntil = 0; U.CmdYawRate = 0;
+	U.CmdPos = P; U.bCmdPos = true; U.bLandCmd = false; U.CmdVelUntil = 0; U.CmdYawRate = 0; U.bCmdAtt = false;
 	U.CmdSpeed = LabSpeedToSim(FMath::Clamp(SpeedLab, 0.05, 1.5));
 	U.bCmdYaw = bYaw; U.CmdYaw = FMath::DegreesToRadians(YawDeg);
 	U.bArrived = false;
@@ -127,7 +128,7 @@ bool ASwarmManager::CmdVelocity(int32 Id, const FVector& VelLab, double Duration
 	U.CmdVel = FVector(LabSpeedToSim(VelLab.X), LabSpeedToSim(VelLab.Y), LabSpeedToSim(VelLab.Z));
 	U.CmdVelUntil = SimTime + FMath::Max(0.0, Duration) * TP;
 	U.CmdYawRate = LabRateToSim(YawRateDeg);
-	U.bCmdPos = false; U.bLandCmd = false; U.bCmdYaw = false; U.bArrived = false;
+	U.bCmdPos = false; U.bLandCmd = false; U.bCmdYaw = false; U.bArrived = false; U.bCmdAtt = false;
 	return true;
 }
 
@@ -139,18 +140,135 @@ bool ASwarmManager::CmdYaw(int32 Id, double YawDeg)
 	return true;
 }
 
-// 四旋翼动力学：期望速度 → 加速度受限跟踪（执行器有效因子 ρ 降低可用加速度，偏置造成偏航漂移）
+// ============================================================================
+// 物理飞行：风场、下洗、参考轨迹跟踪（集群自主）与外部控制（API / 手动）
+// ============================================================================
+
+double ASwarmManager::Gauss()
+{
+	const double U1 = FMath::Max(Rng.FRand(), 1e-9), U2 = Rng.FRand();
+	return FMath::Sqrt(-2.0 * FMath::Loge(U1)) * FMath::Cos(2.0 * PI * U2);
+}
+
+// 机体处环境风（物理系 ENU，m/s）：可设置的环境气流 + 气流扰动区（Rankine 涡 + 核心上升气流）；同时给出湍流强度
+FVector ASwarmManager::WindAt(const FVector& Pp, double& Sigma, double& Tau) const
+{
+	FVector W(AmbientWindLab.X, -AmbientWindLab.Y, AmbientWindLab.Z);
+	Sigma = 0.04 + 0.1 * W.Size(); Tau = 2.0; // 室内空调气流的微弱湍流
+	for (const FHazard& Hz : Hazards)
+	{
+		if (!Hz.bAlive || Hz.Type != EHazardType::Storm) continue;
+		const FVector C = SwarmQuad::ToPhys(Hz.Pos);
+		const FVector R(Pp.X - C.X, Pp.Y - C.Y, 0);
+		const double D = R.Size(), Rz = Hz.Radius * LS, Rc = 0.35 * Rz;
+		if (D > 1.3 * Rz || D < 1e-3) continue;
+		const double Fade = FMath::Clamp(FMath::Min(Hz.Age / 6.0, (Hz.Life - Hz.Age) / 6.0), 0.0, 1.0); // 生成 / 消散渐变
+		const double Taper = D < Rz ? 1.0 : 1.0 - (D - Rz) / (0.3 * Rz);
+		const double Umax = 1.3;
+		const double Ut = (D < Rc ? Umax * D / Rc : Umax * Rc / D) * Taper * Fade;
+		W += FVector(-R.Y, R.X, 0) / D * Ut;
+		if (D < Rc) W.Z += 0.35 * (1.0 - D / Rc) * Fade;
+		const double In = FMath::Clamp(1.2 - D / Rz, 0.0, 1.0) * Fade;
+		Sigma = FMath::Max(Sigma, 0.45 * In);
+		if (In > 0.2) Tau = 0.35;
+	}
+	return W;
+}
+
+// 下洗：上方飞行器的尾流按圆射流扩散，w(Δz, Δr) = 2 v_h (R0/Rw)² exp(-(Δr/Rw)²)，Rw = R0 + 0.12 Δz
+void ASwarmManager::UpdateDownwash()
+{
+	for (FUavSim& U : Uavs) { U.Body.DownwashW = 0; U.Body.DownwashFrom = -1; }
+	double Best[64];
+	for (int32 i = 0; i < Uavs.Num(); ++i)
+	{
+		FUavSim& A = Uavs[i];
+		if (!A.IsAirborne() || !A.Body.bInit) continue;
+		double Sum = 0, Bw = 0; int32 Src = -1;
+		for (int32 j = 0; j < Uavs.Num(); ++j)
+		{
+			const FUavSim& B = Uavs[j];
+			if (j == i || !B.IsAirborne() || !B.Body.bInit || B.Body.bOnGround) continue;
+			const double Dz = B.Body.P.Z - A.Body.P.Z;
+			if (Dz < 0.03 || Dz > 3.0) continue;
+			const double Dr = FVector2D(B.Body.P.X - A.Body.P.X, B.Body.P.Y - A.Body.P.Y).Size();
+			const double R0 = B.Phys.Arm + B.Phys.PropR, Rw = R0 + 0.12 * Dz;
+			if (Dr > 2.5 * Rw) continue;
+			const double Vh = FMath::Sqrt(FMath::Max(B.Body.ThrustTotal, 0.0) / (2.0 * 1.204 * B.Phys.DiskArea()));
+			const double W = 2.0 * Vh * FMath::Square(R0 / Rw) * FMath::Exp(-FMath::Square(Dr / Rw));
+			Sum += W;
+			if (W > Bw) { Bw = W; Src = j; }
+		}
+		A.Body.DownwashW = FMath::Min(Sum, 6.0);
+		A.Body.DownwashFrom = Sum > 0.05 ? Src : -1;
+	}
+	(void)Best;
+}
+
+void ASwarmManager::PhysStep(FUavSim& U, FQuadSetpoint& S)
+{
+	U.Phys = SwarmQuad::MakeParams((int32)U.Role, U.Payload, U.Id);
+	const FVector Pp = SwarmQuad::ToPhys(U.Pos);
+	if (!U.Body.bInit || (Pp - U.Body.P).Size() > 0.05) SwarmQuad::Init(U.Body, U.Phys, Pp, -U.Heading); // 首次或被瞬移（重置）
+
+	// 执行器故障：编号对应的电机效能下降（0.55 + 0.45ρ），偏置表现为偏航扰动力矩
+	for (int32 i = 0; i < 4; ++i) U.Body.Eta[i] = 1.0;
+	if (U.bActuatorFault) U.Body.Eta[U.Id % 4] = 0.55 + 0.45 * U.Rho;
+	S.YawTorqueDist = U.bActuatorFault ? U.Phys.Inertia.Z * 25.0 * (-U.Bias * TP) : 0.0;
+
+	double Sigma, TauT;
+	const FVector W = WindAt(U.Body.P, Sigma, TauT);
+	U.bInStorm = InHazard(U.Pos, EHazardType::Storm);
+	double Soc = U.Battery;
+	SwarmQuad::Step(U.Body, U.Phys, S, W, Sigma, TauT, FVector(Gauss(), Gauss(), Gauss()), Soc, Dt / TP);
+	U.Battery = Soc;
+
+	// 防护网与顶部桁架：碰网后沿法向速度清零
+	const double Lim = (ASwarmTerrain::NetHalf - 60) * LS, Ceil = (ASwarmTerrain::NetHeight - 120) * LS;
+	if (FMath::Abs(U.Body.P.X) > Lim) { U.Body.P.X = FMath::Sign(U.Body.P.X) * Lim; U.Body.V.X = 0; }
+	if (FMath::Abs(U.Body.P.Y) > Lim) { U.Body.P.Y = FMath::Sign(U.Body.P.Y) * Lim; U.Body.V.Y = 0; }
+	if (U.Body.P.Z > Ceil) { U.Body.P.Z = Ceil; U.Body.V.Z = FMath::Min(0.0, U.Body.V.Z); }
+
+	U.Pos = SwarmQuad::FromPhys(U.Body.P);
+	U.QVel = SwarmQuad::VelFromPhys(U.Body.V);
+}
+
+// 集群自主：Guidance 给出的运动学状态作为参考轨迹（位置 + 速度前馈 + 航向），由飞控与刚体模型跟踪
+void ASwarmManager::FlyAuto(FUavSim& U, const FVector& P0)
+{
+	const bool bGround = U.State == EUavState::Landed || (U.State == EUavState::ForcedLanding && U.Speed == 0 && U.ClimbRate == 0);
+	if (bGround)
+	{
+		U.Phys = SwarmQuad::MakeParams((int32)U.Role, U.Payload, U.Id);
+		SwarmQuad::RestOnGround(U.Body, U.Phys, SwarmQuad::ToPhys(U.Pos), -U.Heading, Dt / TP);
+		U.Pos = SwarmQuad::FromPhys(U.Body.P);
+		U.QVel = FVector::ZeroVector;
+		return;
+	}
+	FQuadSetpoint S;
+	S.Mode = FQuadSetpoint::EMode::Trajectory;
+	S.P = SwarmQuad::ToPhys(U.Pos);
+	S.V = SwarmQuad::VelToPhys(FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate));
+	S.Yaw = -U.Heading;
+	U.Pos = P0;
+	PhysStep(U, S);
+}
+
+// 外部控制（API / 手动）：按指令生成飞控设定点
 void ASwarmManager::QuadStep(FUavSim& U)
 {
-	const double VMax = LabSpeedToSim(1.5), VzMax = LabSpeedToSim(0.8);
-	const double AMax = LabAccelToSim(2.5) * U.Rho;
-	const double YawMax = LabRateToSim(120.0);
-	const double Gz = GroundZ(U.Pos.X, U.Pos.Y);
-	const FVector Fwd(FMath::Cos(U.Heading), FMath::Sin(U.Heading), 0), Right(-FMath::Sin(U.Heading), FMath::Cos(U.Heading), 0);
+	U.Phys = SwarmQuad::MakeParams((int32)U.Role, U.Payload, U.Id);
+	FQuadBody& B = U.Body;
+	const double Psi = B.bInit ? SwarmQuad::Euler(B.Q).Z : -U.Heading;
 
-	if (U.State == EUavState::ForcedLanding) { U.QVel = FVector::ZeroVector; U.Speed = 0; U.ClimbRate = 0; U.TurnRate = 0; return; }
+	if (U.State == EUavState::ForcedLanding)
+	{
+		SwarmQuad::RestOnGround(B, U.Phys, SwarmQuad::ToPhys(U.Pos), Psi, Dt / TP);
+		U.QVel = FVector::ZeroVector; U.Speed = 0; U.ClimbRate = 0; U.TurnRate = 0;
+		return;
+	}
 
-	// 着陆状态：在起降区内充电、补充任务载荷；收到上升指令才起飞
+	// 着陆：在起降区内充电、补充任务载荷；收到上升指令才起飞
 	if (U.State == EUavState::Landed)
 	{
 		U.QVel = FVector::ZeroVector; U.Speed = 0; U.ClimbRate = 0; U.TurnRate = 0;
@@ -160,99 +278,135 @@ void ASwarmManager::QuadStep(FUavSim& U)
 			if (U.Role == EUavRole::Delivery) U.Payload = 2;
 			U.bActuatorFault = false; U.Rho = 1; U.Bias = 0;
 		}
-		const bool bUp = (U.bCmdPos && U.CmdPos.Z > Gz + 20) || (U.CmdVelUntil > SimTime && U.CmdVel.Z > 0) || (U.Control == EControl::Manual && U.ManualIn.Z > 0.1);
-		if (!bUp) return;
+		const bool bUp = (U.bCmdPos && U.CmdPos.Z > GroundZ(U.Pos.X, U.Pos.Y) + 20) || (U.CmdVelUntil > SimTime && U.CmdVel.Z > 0)
+			|| (U.Control == EControl::Manual && U.ManualIn.Z > 0.1) || (U.bCmdAtt && SimTime < U.CmdAttUntil && U.CmdAttZ > 0.1);
+		if (!bUp)
+		{
+			SwarmQuad::RestOnGround(B, U.Phys, SwarmQuad::ToPhys(U.Pos), Psi, Dt / TP);
+			U.Pos = SwarmQuad::FromPhys(B.P);
+			U.bHoldXY = U.bHoldZ = U.bHoldYaw = false;
+			return;
+		}
 		U.State = EUavState::External;
 	}
 
 	// 电量保护：低于 3% 时强制就地降落
 	if (U.Battery < 0.03 && !U.bLandCmd)
 	{
-		U.bLandCmd = true; U.bCmdPos = false; U.CmdVelUntil = 0; U.bArrived = false;
+		U.bLandCmd = true; U.bCmdPos = false; U.CmdVelUntil = 0; U.bCmdAtt = false; U.bArrived = false;
 		Log(ESwarmEventKind::Fault, FString::Printf(TEXT("%s 电量不足，外部控制下自动就地降落"), *U.Name), &U.Pos);
 	}
 
-	// ---- 期望速度 ----
-	FVector Vd = FVector::ZeroVector;
-	double YawRate = 0;
+	const FVector Pp = B.bInit ? B.P : SwarmQuad::ToPhys(U.Pos);
+	auto LatchXY = [&]() { if (!U.bHoldXY) { U.HoldP.X = Pp.X; U.HoldP.Y = Pp.Y; U.bHoldXY = true; } };
+	auto LatchZ = [&]() { if (!U.bHoldZ) { U.HoldP.Z = FMath::Max(Pp.Z, 0.15); U.bHoldZ = true; } };
+	auto LatchYaw = [&]() { if (!U.bHoldYaw) { U.HoldYaw = Psi; U.bHoldYaw = true; } };
+
+	FQuadSetpoint S;
+	S.VMaxXY = 1.5; S.VMaxZ = 0.8;
+	bool bYawSet = false;
+	bool bDescend = false;
+
 	if (U.bLandCmd)
 	{
-		Vd = FVector(0, 0, -LabSpeedToSim(0.4));
+		LatchXY(); U.bHoldZ = false;
+		S.Mode = FQuadSetpoint::EMode::Velocity;
+		S.V = FVector((U.HoldP.X - Pp.X) * 1.5, (U.HoldP.Y - Pp.Y) * 1.5, Pp.Z > 0.25 ? -0.4 : -0.2); // 近地减速
+		bDescend = true;
 	}
 	else if (U.Control == EControl::Manual)
 	{
-		Vd = (Fwd * U.ManualIn.X + Right * U.ManualIn.Y) * VMax * 0.8 + FVector(0, 0, U.ManualIn.Z * VzMax);
-		YawRate = U.ManualYaw * YawMax;
+		const FVector Fw(FMath::Cos(Psi), FMath::Sin(Psi), 0), Rt(FMath::Sin(Psi), -FMath::Cos(Psi), 0);
+		const FVector2D In(U.ManualIn.X, U.ManualIn.Y);
+		S.Mode = FQuadSetpoint::EMode::Velocity;
+		if (In.Size() > 0.05) { U.bHoldXY = false; S.V = (Fw * In.X + Rt * In.Y) * 1.25; }
+		else { LatchXY(); S.V = FVector((U.HoldP.X - Pp.X) * 1.5, (U.HoldP.Y - Pp.Y) * 1.5, 0); }
+		if (FMath::Abs(U.ManualIn.Z) > 0.05) { U.bHoldZ = false; S.V.Z = U.ManualIn.Z * 0.8; bDescend = U.ManualIn.Z < 0; }
+		else { LatchZ(); S.V.Z = FMath::Clamp((U.HoldP.Z - Pp.Z) * 1.5, -0.8, 0.8); }
+		S.bYawRate = true; S.YawRate = -U.ManualYaw * FMath::DegreesToRadians(120.0); // → 键为顺时针（俯视）
+		U.bHoldYaw = false; bYawSet = true;
+	}
+	else if (U.bCmdAtt && SimTime < U.CmdAttUntil)
+	{
+		U.bHoldXY = false; U.bHoldZ = false;
+		S.Mode = FQuadSetpoint::EMode::Attitude;
+		S.Roll = U.CmdRoll; S.Pitch = -U.CmdPitch;          // API：滚转右倾为正、俯仰抬头为正
+		S.P = FVector(Pp.X, Pp.Y, U.CmdAttZ);
+		S.bYawRate = true; S.YawRate = -U.CmdYawRate * TP;
+		U.bHoldYaw = false; bYawSet = true;
 	}
 	else if (U.bCmdPos)
 	{
-		const FVector D = U.CmdPos - U.Pos;
-		Vd = D * (1.2 / TP);                       // 位置环：实验室增益 1.2 /s
-		Vd = ClampXY(Vd, FMath::Min(U.CmdSpeed, VMax));
-		Vd.Z = FMath::Clamp(Vd.Z, -VzMax, VzMax);
-		if (D.Size() < 25 && U.QVel.Size() < LabSpeedToSim(0.08)) U.bArrived = true;
+		U.bHoldXY = U.bHoldZ = false;
+		S.Mode = FQuadSetpoint::EMode::Position;
+		S.P = SwarmQuad::ToPhys(U.CmdPos);
+		S.VMaxXY = FMath::Min(U.CmdSpeed * LS * TP, 1.5);
+		if ((S.P - Pp).Size() < 0.05 && B.V.Size() < 0.08) U.bArrived = true;
 	}
 	else if (SimTime < U.CmdVelUntil)
 	{
-		Vd = ClampXY(U.CmdVel, VMax);
-		Vd.Z = FMath::Clamp(Vd.Z, -VzMax, VzMax);
-		YawRate = FMath::Clamp(U.CmdYawRate, -YawMax, YawMax);
+		U.bHoldXY = U.bHoldZ = false;
+		S.Mode = FQuadSetpoint::EMode::Velocity;
+		S.V = SwarmQuad::VelToPhys(U.CmdVel);
+		const FVector2D H(S.V.X, S.V.Y);
+		if (H.Size() > 1.5) { S.V.X *= 1.5 / H.Size(); S.V.Y *= 1.5 / H.Size(); }
+		S.V.Z = FMath::Clamp(S.V.Z, -0.8, 0.8);
+		bDescend = S.V.Z < -0.05;
+		if (U.CmdYawRate != 0) { S.bYawRate = true; S.YawRate = -U.CmdYawRate * TP; U.bHoldYaw = false; bYawSet = true; }
 	}
-	else if (!U.bArrived && U.CmdVelUntil > 0)
+	else
 	{
-		U.bArrived = true; // 速度指令时长结束，转入悬停
-	}
-
-	// ---- 气流扰动：区域内受切向风推动并加剧耗电 ----
-	U.bInStorm = InHazard(U.Pos, EHazardType::Storm);
-	FVector Wind = FVector::ZeroVector;
-	for (const FHazard& Hz : Hazards)
-	{
-		if (!Hz.bAlive || Hz.Type != EHazardType::Storm) continue;
-		const FVector R = FVector(U.Pos.X - Hz.Pos.X, U.Pos.Y - Hz.Pos.Y, 0);
-		const double D = R.Size();
-		if (D > Hz.Radius || D < 1) continue;
-		Wind += FVector(-R.Y, R.X, 0) / D * LabAccelToSim(1.2) * (1.0 - D / Hz.Radius);
+		// 悬停：锁定当前位置
+		if (!U.bArrived && (U.CmdVelUntil > 0 || U.bCmdAtt)) U.bArrived = true;
+		U.bCmdAtt = false;
+		LatchXY(); LatchZ();
+		S.Mode = FQuadSetpoint::EMode::Position;
+		S.P = U.HoldP;
 	}
 
-	// ---- 加速度受限的速度跟踪 ----
-	FVector DV = Vd - U.QVel;
-	const double Step = AMax * Dt;
-	if (DV.Size() > Step) DV = DV.GetSafeNormal() * Step;
-	U.QVel += DV + Wind * Dt;
-	U.Pos += U.QVel * Dt;
-
-	// 防护网与顶部桁架约束
-	const double Lim = ASwarmTerrain::NetHalf - 60;
-	if (FMath::Abs(U.Pos.X) > Lim) { U.Pos.X = FMath::Sign(U.Pos.X) * Lim; U.QVel.X = 0; }
-	if (FMath::Abs(U.Pos.Y) > Lim) { U.Pos.Y = FMath::Sign(U.Pos.Y) * Lim; U.QVel.Y = 0; }
-	const double Ceil = ASwarmTerrain::NetHeight - 120;
-	if (U.Pos.Z > Ceil) { U.Pos.Z = Ceil; U.QVel.Z = FMath::Min(0.0, U.QVel.Z); }
-
-	// 触地即着陆
-	if (U.Pos.Z <= Gz + 1.5 && U.QVel.Z <= 0)
+	if (!bYawSet)
 	{
-		U.Pos.Z = Gz + 1.5;
-		U.QVel = FVector::ZeroVector;
+		const double Vh = FVector2D(B.V.X, B.V.Y).Size();
+		if (U.bCmdYaw) { S.Yaw = -U.CmdYaw; U.bHoldYaw = false; }
+		else if (Vh > 0.15 && S.Mode != FQuadSetpoint::EMode::Position) { S.Yaw = FMath::Atan2(B.V.Y, B.V.X); U.bHoldYaw = false; }
+		else if (S.Mode == FQuadSetpoint::EMode::Position && U.bCmdPos && FVector2D(S.P.X - Pp.X, S.P.Y - Pp.Y).Size() > 0.3)
+		{
+			S.Yaw = FMath::Atan2(S.P.Y - Pp.Y, S.P.X - Pp.X); U.bHoldYaw = false; // 无偏航指令时机头朝向目标
+		}
+		else { LatchYaw(); S.Yaw = U.HoldYaw; }
+	}
+
+	PhysStep(U, S);
+
+	// 触地：下降中接触地面即判定着陆
+	if (B.bOnGround && bDescend)
+	{
 		U.State = EUavState::Landed;
 		if (U.bLandCmd) { U.bLandCmd = false; U.bArrived = true; }
-		U.bCmdPos = false; U.CmdVelUntil = 0;
+		U.bCmdPos = false; U.CmdVelUntil = 0; U.bCmdAtt = false;
+		U.bHoldXY = U.bHoldZ = U.bHoldYaw = false;
 	}
 
-	// ---- 偏航 ----
-	if (U.bCmdYaw) YawRate = FMath::Clamp(Wrap(U.CmdYaw - U.Heading) * (2.0 / TP), -YawMax, YawMax);
-	else if (U.Control != EControl::Manual && YawRate == 0 && FVector2D(U.QVel.X, U.QVel.Y).Size() > LabSpeedToSim(0.15))
-		YawRate = FMath::Clamp(Wrap(FMath::Atan2(U.QVel.Y, U.QVel.X) - U.Heading) * (1.5 / TP), -YawMax, YawMax); // 无偏航指令时机头朝向速度方向
-	YawRate += U.Bias;
-	U.Heading = Wrap(U.Heading + YawRate * Dt);
-	U.TurnRate = YawRate;
+	// 供算法 / 界面使用的运动学量（仿真单位）
+	U.Heading = -SwarmQuad::Euler(B.Q).Z;
 	U.Speed = FVector2D(U.QVel.X, U.QVel.Y).Size();
 	U.ClimbRate = U.QVel.Z;
-
-	// 能耗（悬停也耗电）
-	U.Battery = FMath::Max(0.0, U.Battery - Dt / 1400.0 * (0.6 + FMath::Square(U.Speed / VMax)) * (U.bInStorm ? 2.5 : 1.0));
+	U.TurnRate = -B.W.Z / TP;
 
 	if (U.State == EUavState::External) QuadExecute(U);
+}
+
+bool ASwarmManager::CmdAttitude(int32 Id, double RollDeg, double PitchDeg, double YawRateDeg, double ZLab, double Duration)
+{
+	if (!EnsureExternal(this, Id)) return false;
+	FUavSim& U = Uavs[Id];
+	U.bCmdAtt = true; U.bCmdPos = false; U.CmdVelUntil = 0; U.bLandCmd = false; U.bCmdYaw = false; U.bArrived = false;
+	U.CmdRoll = FMath::DegreesToRadians(FMath::Clamp(RollDeg, -35.0, 35.0));
+	U.CmdPitch = FMath::DegreesToRadians(FMath::Clamp(PitchDeg, -35.0, 35.0));
+	U.CmdYawRate = LabRateToSim(FMath::Clamp(YawRateDeg, -150.0, 150.0));
+	U.CmdAttZ = FMath::Clamp(ZLab, 0.0, (ASwarmTerrain::NetHeight - 200) * LS);
+	U.CmdAttUntil = SimTime + FMath::Max(0.0, Duration) * TP;
+	return true;
 }
 
 // 外部控制的执行机飞到任务点上方低空（离地 < 0.5 m）即自动执行任务

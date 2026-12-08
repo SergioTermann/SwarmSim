@@ -158,6 +158,7 @@ void ASwarmPlayerController::SetupInputComponent()
 	I->BindKey(EKeys::MouseScrollDown, IE_Pressed, this, &ASwarmPlayerController::WheelDown);
 	I->BindKey(EKeys::Escape, IE_Pressed, this, &ASwarmPlayerController::Quit);
 	I->BindKey(EKeys::M, IE_Pressed, this, &ASwarmPlayerController::TogglePilot);
+	I->BindKey(EKeys::Zero, IE_Pressed, this, &ASwarmPlayerController::ToggleForces);
 	I->BindKey(EKeys::O, IE_Pressed, this, &ASwarmPlayerController::ToggleSetupKey);
 	I->BindKey(EKeys::Enter, IE_Pressed, this, &ASwarmPlayerController::EnterKey);
 	I->BindKey(EKeys::BackSpace, IE_Pressed, this, &ASwarmPlayerController::ReleaseApi);
@@ -172,6 +173,7 @@ void ASwarmPlayerController::PlayerTick(float Dt)
 	if (!C) return;
 	if (!Manager) return;
 	if (bAutoShot) TickAutoShot(Dt);
+	C->bPip = InfoPanel == 1;
 	if (Manager->PendingCamMode >= 1 && Manager->PendingCamMode <= 8) { Cam(Manager->PendingCamMode); Manager->PendingCamMode = -1; }
 
 	// 启动时弹出实验设置；外部 API 一旦开始调用则自动收起，避免遮挡
@@ -249,7 +251,13 @@ void ASwarmPlayerController::ToggleOmni() { if (Manager) { Manager->bOmniscient 
 void ASwarmPlayerController::TogglePackets() { if (Manager) { Manager->bShowPackets = !Manager->bShowPackets; } }
 void ASwarmPlayerController::ToggleHelp() { bShowHelp = !bShowHelp; }
 void ASwarmPlayerController::ToggleHud() { bShowHud = !bShowHud; }
-void ASwarmPlayerController::TogglePip() { if (ASwarmCameraPawn* C = GetCam()) { C->bPip = !C->bPip; Say(C->bPip ? TEXT("画中画：开") : TEXT("画中画：关")); } }
+void ASwarmPlayerController::TogglePip()
+{
+	InfoPanel = (InfoPanel + 1) % 3;
+	static const TCHAR* N[] = { TEXT("信息面板：飞行器动力学"), TEXT("信息面板：机载相机画中画"), TEXT("信息面板：关闭") };
+	Say(N[InfoPanel]);
+}
+void ASwarmPlayerController::ToggleForces() { if (Manager) { Manager->bShowForces = !Manager->bShowForces; Say(Manager->bShowForces ? TEXT("显示受力矢量（推力 / 风 / 阻力 / 下洗）") : TEXT("隐藏受力矢量")); } }
 void ASwarmPlayerController::ToggleClouds() { if (Env) { Env->ToggleClouds(); Say(TEXT("切换体积云")); } }
 void ASwarmPlayerController::CycleTod() { if (Env) { Env->CycleTimeOfDay(); Say(FString::Printf(TEXT("照明：%s"), *Env->TimeOfDayName())); } }
 void ASwarmPlayerController::EvStorm() { if (Manager) Manager->InjectEvent(ASwarmManager::EInject::Storm); }

@@ -65,6 +65,9 @@ public:
 	bool CmdMoveTo(int32 Id, const FVector& PosLab, double SpeedLab, double YawDeg, bool bYaw);
 	bool CmdVelocity(int32 Id, const FVector& VelLab, double Duration, double YawRateDeg);
 	bool CmdYaw(int32 Id, double YawDeg);
+	bool CmdAttitude(int32 Id, double RollDeg, double PitchDeg, double YawRateDeg, double ZLab, double Duration);
+	FVector AmbientWindLab = FVector::ZeroVector; // 环境气流（实验室坐标 m/s，如风扇），API set_wind 设置
+	FVector WindAt(const FVector& PhysPos, double& Sigma, double& Tau) const; // 物理系风场
 	FVector ToLab(const FVector& SimM) const;   // 仿真米 → 实验室米（场地中心为原点，z 向上）
 	FVector FromLab(const FVector& LabM) const;
 
@@ -110,6 +113,7 @@ public:
 	bool bShowFootprints = true;
 	bool bOmniscient = false;
 	bool bShowPackets = true;
+	bool bShowForces = true; // 选中无人机的受力矢量（推力 / 风 / 阻力 / 下洗）
 
 	int32 PendingCamMode = -1; // UDP 指令请求的相机模式（1..8）
 	FVector LastEventPos = FVector::ZeroVector; // m
@@ -158,6 +162,10 @@ private:
 	void ScheduleEvents();
 	void DecideState(FUavSim& U);
 	void QuadStep(FUavSim& U);
+	void FlyAuto(FUavSim& U, const FVector& P0);
+	void PhysStep(FUavSim& U, FQuadSetpoint& S);
+	void UpdateDownwash();
+	double Gauss();
 	void QuadExecute(FUavSim& U);
 	void Guidance(FUavSim& U);
 	void Detect(FUavSim& U);

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "SwarmDynamics.h"
 
 class ASwarmUAV;
 
@@ -153,6 +154,16 @@ struct FUavSim
 	bool bArrived = true;
 	FVector ManualIn = FVector::ZeroVector; // 手动驾驶输入（机体系，-1..1）
 	double ManualYaw = 0;
+	bool bCmdAtt = false;                   // 姿态模式（API move_by_attitude）
+	double CmdRoll = 0, CmdPitch = 0, CmdAttZ = 0, CmdAttUntil = 0; // rad（API 约定）/ 实验室 m / 仿真 s
+
+	// ---- 物理模型（实验室 SI 单位，ENU 右手系；见 SwarmDynamics.h） ----
+	FQuadParams Phys;
+	FQuadBody Body;
+	FVector HoldP = FVector::ZeroVector;    // 悬停锚点（物理系）
+	bool bHoldXY = false, bHoldZ = false;
+	double HoldYaw = 0;                     // 物理系偏航保持
+	bool bHoldYaw = false;
 
 	bool IsAirborne() const { return State != EUavState::Landed && State != EUavState::ForcedLanding; }
 	bool IsActive() const { return IsAirborne() && Health > 0; }

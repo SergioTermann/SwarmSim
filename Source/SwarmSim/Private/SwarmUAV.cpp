@@ -123,26 +123,21 @@ void ASwarmUAV::SetGroupColor(const FLinearColor& C)
 
 void ASwarmUAV::UpdateVisual(const FUavSim& S, float SimTime, double Agl, bool bShowFootprint)
 {
-	// 四旋翼姿态：前飞时机体前倾，转弯时向内侧倾斜
-	double Pitch = -FMath::Min(S.Speed * 0.45, 14.0);
-	double Bank = FMath::RadiansToDegrees(FMath::Atan(S.Speed * S.TurnRate / 9.81));
-	Bank = FMath::Clamp(Bank, -30.0, 30.0);
-	if (S.Control != EControl::Auto)
-	{
-		// 外部控制的四旋翼可侧飞 / 倒飞：按机体系速度前倾、侧倾（满速约 16°）
-		const double Vf = S.QVel.X * FMath::Cos(S.Heading) + S.QVel.Y * FMath::Sin(S.Heading);
-		const double Vr = -S.QVel.X * FMath::Sin(S.Heading) + S.QVel.Y * FMath::Cos(S.Heading);
-		const double VMax = 1.5 / (SwarmLab::LenScale * SwarmLab::SimPerLab);
-		Pitch = -FMath::Clamp(Vf / VMax * 16.0, -16.0, 16.0);
-		Bank = FMath::Clamp(Vr / VMax * 16.0, -16.0, 16.0);
-	}
-	if (!S.IsAirborne()) { Bank = 0; Pitch = 0; }
-	const FRotator Rot(Pitch, FMath::RadiansToDegrees(S.Heading), Bank);
+	// 姿态取自刚体动力学（四元数），即真实的推力矢量倾斜、风扰与故障下的姿态
+	FRotator Rot;
+	if (S.Body.bInit) Rot = SwarmQuad::ToRotator(S.Body.Q);
+	else Rot = FRotator(0, FMath::RadiansToDegrees(S.Heading), 0);
 	SetActorLocationAndRotation(S.Pos * 100.0, Rot);
 
-	if (S.IsAirborne()) PropAngle = FMath::Fmod(PropAngle + 61.0, 360.0);
-	for (int32 k = 0; k < Rotors.Num(); ++k)
-		Rotors[k]->SetRelativeRotation(FRotator(0, (k % 2 ? -PropAngle : PropAngle) + k * 30.0, 0));
+	// 旋翼：按各电机实际转速旋转（视觉 k → 电机编号：右前 0、右后 3、左后 1、左前 2；方向按电机转向）
+	static const int32 MotorOf[4] = { 0, 3, 1, 2 };
+	for (int32 k = 0; k < Rotors.Num() && k < 4; ++k)
+	{
+		const int32 m = MotorOf[k];
+		const double Frac = FMath::Clamp(S.Body.Om[m] / 4190.0, 0.0, 1.0);
+		RotorAngle[k] = FMath::Fmod(RotorAngle[k] - SwarmQuad::MotorSpin(m) * Frac * 95.0, 360.0);
+		Rotors[k]->SetRelativeRotation(FRotator(0, RotorAngle[k] + k * 30.0, 0));
+	}
 	const bool bStrobeOn = FMath::Fmod(SimTime + S.Id * 0.137, 1.2) < 0.08;
 	Strobe->SetVisibility(bStrobeOn && S.State != EUavState::Landed);
 

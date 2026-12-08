@@ -178,7 +178,7 @@ FString ASwarmManager::HandleApi(const FString& Line)
 
 	ApiLastCall = FPlatformTime::Seconds();
 	static const TSet<FString> ReadOnly = { TEXT("ping"), TEXT("get_info"), TEXT("list_drones"), TEXT("get_state"), TEXT("get_all_states"),
-		TEXT("get_metrics"), TEXT("get_tasks"), TEXT("save_screenshot") };
+		TEXT("get_metrics"), TEXT("get_tasks"), TEXT("save_screenshot") }; // set_wind 等均视为控制类
 	if (!ReadOnly.Contains(M)) ++ApiCalls; // 仅控制类调用计数（界面据此自动收起启动设置面板）
 
 	auto Fail = [&](const FString& Msg) { Resp->SetStringField(TEXT("error"), Msg); return JsonText(Resp); };
@@ -221,6 +221,41 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		O->SetNumberField(TEXT("estimated_capability"), U.Est[4]);
 		O->SetBoolField(TEXT("actuator_fault"), U.bActuatorFault);
 		O->SetBoolField(TEXT("comm_fault"), U.bCommFault);
+
+		// 物理模型遥测（API 坐标：x 前、y 右、z 上；滚转右倾为正、俯仰抬头为正、偏航同 yaw）
+		const FQuadBody& B = U.Body;
+		const FQuadParams& Ph = U.Phys;
+		auto Api = [](const FVector& Pv) { return FVector(Pv.X, -Pv.Y, Pv.Z); };
+		auto R3 = [](double V, double K = 1000.0) { return FMath::RoundToDouble(V * K) / K; };
+		FObj D = MakeShared<FJsonObject>();
+		const FVector E = SwarmQuad::Euler(B.Q);
+		FObj Att = MakeShared<FJsonObject>();
+		Att->SetNumberField(TEXT("roll"), R3(FMath::RadiansToDegrees(E.X), 10));
+		Att->SetNumberField(TEXT("pitch"), R3(-FMath::RadiansToDegrees(E.Y), 10));
+		Att->SetNumberField(TEXT("yaw"), R3(-FMath::RadiansToDegrees(E.Z), 10));
+		D->SetObjectField(TEXT("attitude_deg"), Att);
+		D->SetField(TEXT("angular_rate_dps"), Vec(FVector(FMath::RadiansToDegrees(B.W.X), -FMath::RadiansToDegrees(B.W.Y), -FMath::RadiansToDegrees(B.W.Z))));
+		D->SetNumberField(TEXT("mass_kg"), R3(Ph.Mass));
+		TArray<FVal> Rpm, Thr;
+		for (int32 k = 0; k < 4; ++k) { Rpm.Add(Num(FMath::RoundToDouble(B.Om[k] * 60.0 / (2 * PI)))); Thr.Add(Num(R3(B.T[k]))); }
+		D->SetArrayField(TEXT("motor_rpm"), Rpm);
+		D->SetArrayField(TEXT("motor_thrust_n"), Thr);
+		D->SetNumberField(TEXT("thrust_n"), R3(B.ThrustTotal));
+		D->SetNumberField(TEXT("thrust_to_weight_max"), R3(Ph.MaxThrust() * FMath::Square(FMath::Clamp(B.Voltage / Ph.VFull, 0.5, 1.0)) / (Ph.Mass * 9.81), 100));
+		D->SetNumberField(TEXT("ground_effect"), R3(B.GroundEffect));
+		D->SetNumberField(TEXT("downwash_mps"), R3(B.DownwashW));
+		D->SetStringField(TEXT("downwash_from"), Uavs.IsValidIndex(B.DownwashFrom) ? Uavs[B.DownwashFrom].Name : TEXT(""));
+		D->SetField(TEXT("wind_mps"), Vec(Api(B.Wind)));
+		D->SetNumberField(TEXT("airspeed_mps"), R3(B.AirVel.Size()));
+		D->SetField(TEXT("drag_n"), Vec(Api(B.Drag)));
+		D->SetNumberField(TEXT("battery_voltage"), R3(B.Voltage, 100));
+		D->SetNumberField(TEXT("battery_current_a"), R3(B.Current, 100));
+		D->SetNumberField(TEXT("power_w"), R3(B.Power, 10));
+		D->SetBoolField(TEXT("motor_saturated"), B.bSaturated);
+		D->SetNumberField(TEXT("position_error_m"), R3(B.TrackErr));
+		D->SetNumberField(TEXT("velocity_error_mps"), R3(B.VelErr));
+		D->SetBoolField(TEXT("on_ground"), B.bOnGround);
+		O->SetObjectField(TEXT("dynamics"), D);
 		return O;
 	};
 
@@ -243,6 +278,8 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		O->SetField(TEXT("base"), Vec(ToLab(BasePosM())));
 		O->SetNumberField(TEXT("max_speed_mps"), 1.5);
 		O->SetNumberField(TEXT("max_climb_mps"), 0.8);
+		O->SetField(TEXT("ambient_wind_mps"), Vec(AmbientWindLab));
+		O->SetNumberField(TEXT("physics_rate_hz"), SwarmLab::SimPerLab * 60.0);
 		O->SetNumberField(TEXT("time"), SwarmLab::Time(SimTime));
 		O->SetNumberField(TEXT("time_scale"), TimeScale);
 		O->SetBoolField(TEXT("paused"), bPaused);
@@ -316,6 +353,21 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
 		const FVector V(GetNum(P, TEXT("vx"), 0), GetNum(P, TEXT("vy"), 0), GetNum(P, TEXT("vz"), 0));
 		return CmdVelocity(Id, V, GetNum(P, TEXT("duration"), 1.0), GetNum(P, TEXT("yaw_rate"), 0)) ? OkTrue() : Fail(TEXT("velocity rejected"));
+	}
+	if (M == TEXT("move_by_attitude"))
+	{
+		// 姿态模式：滚转 / 俯仰角（度）+ 偏航角速度（度/秒）+ 高度保持 z（米），持续 duration 秒后悬停
+		if (!Drone(Id)) return Fail(TEXT("unknown drone"));
+		const double Z = GetNum(P, TEXT("z"), ToLab(Uavs[Id].Pos).Z);
+		return CmdAttitude(Id, GetNum(P, TEXT("roll"), 0), GetNum(P, TEXT("pitch"), 0), GetNum(P, TEXT("yaw_rate"), 0), Z, GetNum(P, TEXT("duration"), 1.0))
+			? OkTrue() : Fail(TEXT("attitude rejected"));
+	}
+	if (M == TEXT("set_wind"))
+	{
+		// 环境气流（如风扇），实验室坐标 m/s，各分量限幅 ±3
+		AmbientWindLab = FVector(FMath::Clamp(GetNum(P, TEXT("x"), 0), -3.0, 3.0), FMath::Clamp(GetNum(P, TEXT("y"), 0), -3.0, 3.0), FMath::Clamp(GetNum(P, TEXT("z"), 0), -1.0, 1.0));
+		Log(ESwarmEventKind::Hazard, FString::Printf(TEXT("外部指令：环境气流设为 (%.2f, %.2f, %.2f) m/s"), AmbientWindLab.X, AmbientWindLab.Y, AmbientWindLab.Z));
+		return Ok(Vec(AmbientWindLab));
 	}
 	if (M == TEXT("rotate_to_yaw"))
 	{

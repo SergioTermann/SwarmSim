@@ -466,9 +466,15 @@ void ASwarmManager::Step()
 		}
 	}
 
+	UpdateDownwash();
 	for (FUavSim& U : Uavs)
 	{
-		if (U.Control == EControl::Auto) { DecideState(U); Guidance(U); }
+		if (U.Control == EControl::Auto)
+		{
+			const FVector P0 = U.Pos;
+			DecideState(U); Guidance(U); // 算法层：生成参考轨迹
+			FlyAuto(U, P0);              // 物理层：飞控 + 刚体 + 空气动力跟踪参考
+		}
 		else QuadStep(U);
 		Detect(U);
 	}
@@ -1089,15 +1095,15 @@ void ASwarmManager::Guidance(FUavSim& U)
 	if (U.State == EUavState::ForcedLanding)
 	{
 		const double Gz = GroundZ(U.Pos.X, U.Pos.Y);
-		if (U.Pos.Z > Gz + 2.0)
+		if (U.Pos.Z > Gz + 12.0) // 起落架高度 0.02 m = 10 仿真米
 		{
 			U.Speed = FMath::Max(14.0, U.Speed - 2.0 * Dt);
 			U.ClimbRate = -5.0; U.TurnRate *= 0.98;
 			U.Heading += U.TurnRate * Dt;
 			U.Pos += FVector(FMath::Cos(U.Heading) * U.Speed, FMath::Sin(U.Heading) * U.Speed, U.ClimbRate) * Dt;
-			if (U.Pos.Z <= Gz + 2.0)
+			if (U.Pos.Z <= Gz + 12.0)
 			{
-				U.Pos.Z = Gz + 1.5; U.Speed = 0; U.ClimbRate = 0; U.TurnRate = 0;
+				U.Pos.Z = Gz + 10.0; U.Speed = 0; U.ClimbRate = 0; U.TurnRate = 0;
 				Log(ESwarmEventKind::Fault, FString::Printf(TEXT("%s 已应急降落，位置已上报待回收"), *U.Name), &U.Pos);
 			}
 		}
@@ -1195,7 +1201,7 @@ void ASwarmManager::Guidance(FUavSim& U)
 		if (D < 60 && U.Pos.Z - B.Z < 25)
 		{
 			U.State = EUavState::Landed;
-			U.Pos = FVector(Goal.X, Goal.Y, B.Z + 2.5);
+			U.Pos = FVector(Goal.X, Goal.Y, B.Z + 10.0);
 			U.Speed = 0; U.ClimbRate = 0; U.TurnRate = 0;
 			U.LandedTimer = 18.0;
 			U.bAvoiding = false;
@@ -1276,7 +1282,7 @@ void ASwarmManager::Guidance(FUavSim& U)
 
 	// ---- 能量 / 气流扰动影响 ----
 	U.bInStorm = InHazard(U.Pos, EHazardType::Storm);
-	U.Battery -= Dt / 1000.0 * FMath::Square(U.Speed / 30.0) * (U.bInStorm ? 3.0 : 1.0);
+	// 电池由物理层按实际电功率放电（见 SwarmDynamics）
 	if (U.bInStorm)
 	{
 		if (!U.bActuatorFault && Rng.FRand() < 0.035 * Dt)

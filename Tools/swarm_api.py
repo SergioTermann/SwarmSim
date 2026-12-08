@@ -177,6 +177,24 @@ class SwarmClient:
         self.call("move_by_velocity", vx=vx, vy=vy, vz=vz, duration=duration, yaw_rate=yaw_rate, **self._ref(drone))
         return Future(self, drone, "move", duration + 30)
 
+    def move_by_attitude(self, drone: DroneRef, roll: float, pitch: float, yaw_rate: float = 0.0,
+                         z: Optional[float] = None, duration: float = 1.0) -> Future:
+        """姿态模式：滚转 / 俯仰角（度，滚转右倾为正、俯仰抬头为正）+ 偏航角速度（度/秒），高度保持在 z（米）。
+        持续 duration 秒后自动转为悬停。限幅 ±35°。"""
+        p: Dict[str, Any] = dict(roll=roll, pitch=pitch, yaw_rate=yaw_rate, duration=duration, **self._ref(drone))
+        if z is not None:
+            p["z"] = z
+        self.call("move_by_attitude", **p)
+        return Future(self, drone, "move", duration + 30)
+
+    def set_wind(self, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> List[float]:
+        """设置环境气流（实验室坐标 m/s，类似 AirSim simSetWind），作用于全部无人机的空气动力模型。"""
+        return self.call("set_wind", x=x, y=y, z=z)
+
+    def get_dynamics(self, drone: DroneRef) -> Dict[str, Any]:
+        """物理模型遥测：姿态、角速度、电机转速 / 推力、地面效应、下洗、风、阻力、电池电压 / 电流 / 功率等。"""
+        return self.get_state(drone)["dynamics"]
+
     def rotate_to_yaw(self, drone: DroneRef, yaw: float) -> bool:
         return self.call("rotate_to_yaw", yaw=yaw, **self._ref(drone))
 

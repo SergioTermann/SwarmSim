@@ -39,7 +39,6 @@ protected:
 	UPROPERTY() UMaterialInstanceDynamic* BodyMat;
 	UPROPERTY() UMaterialInstanceDynamic* FootMat;
 	UPROPERTY() UMaterialInstanceDynamic* LedMat = nullptr;
-
-	double PropAngle = 0;
+	double RotorAngle[4] = { 0, 0, 0, 0 };
 	EUavRole Role = EUavRole::Survey;
 };

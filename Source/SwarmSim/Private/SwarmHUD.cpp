@@ -201,7 +201,8 @@ void ASwarmHUD::DrawHUD()
 		DrawEventLog(14 * S, H - 14 * S - 200 * S, 740 * S, 200 * S);
 		const float Mm = 270 * S;
 		DrawMinimap(W - 14 * S - Mm, H - 14 * S - Mm, Mm);
-		if (Cam->bPip) DrawPip(W - 14 * S - 360 * S, H - 14 * S - Mm - 12 * S - 226 * S, 360 * S);
+		if (PC->InfoPanel == 1) DrawPip(W - 14 * S - 360 * S, H - 14 * S - Mm - 12 * S - 226 * S, 360 * S);
+		else if (PC->InfoPanel == 0) DrawDynamics(W - 14 * S - 360 * S, H - 14 * S - Mm - 12 * S - 228 * S, 360 * S);
 		DrawSelected(14 * S, 616 * S, 372 * S);
 		DrawFleetWidget();
 	}
@@ -641,6 +642,63 @@ void ASwarmHUD::DrawSelected(float X, float Y, float W)
 	Text(FString::Printf(TEXT("本机对群聚能力的估计 %.3f（真值 %.3f，误差 %+.3f）"), U.Est[4], M->Truth[4], U.Est[4] - M->Truth[4]), X + 14 * S, Cy, 10.5f, EstC);
 }
 
+void ASwarmHUD::DrawDynamics(float X, float Y, float W)
+{
+	if (!M->Uavs.IsValidIndex(M->Selected)) return;
+	const FUavSim& U = M->Uavs[M->Selected];
+	const FQuadBody& B = U.Body;
+	const FQuadParams& P = U.Phys;
+	const float H = 228 * S;
+	Panel(X, Y, W, H, FString::Printf(TEXT("飞行器动力学 · %s"), *U.Name));
+	Text(FString::Printf(TEXT("%.0f g · %s"), P.Mass * 1000, B.bOnGround ? TEXT("着地") : TEXT("飞行中")), X + W - 14 * S, Y + 9 * S, 10.5f, Dim, false, 2);
+	if (!B.bInit) return;
+
+	// 俯视图（机头朝上）：电机圆圈颜色 = 油门，数字 = 千转/分
+	const float Cx = X + 72 * S, Cy = Y + 104 * S, Sc = 0.55f * S * 1000.f; // 1 m → 550 px
+	auto Scr = [&](const FVector2D& Mb) { return FVector2D(Cx - Mb.Y * Sc, Cy - Mb.X * Sc); }; // 机体 x 前 → 屏幕上，y 左 → 屏幕左
+	for (int32 k = 0; k < 4; ++k) { const FVector2D A = Scr(SwarmQuad::MotorPos(P, k)); Ln(Cx, Cy, A.X, A.Y, FLinearColor(0.3f, 0.32f, 0.35f), 3.f * S); }
+	Rect(Cx - 9 * S, Cy - 12 * S, 18 * S, 24 * S, FLinearColor(0.25f, 0.27f, 0.3f));
+	Tri(FVector2D(Cx, Cy - 22 * S), FVector2D(Cx - 6 * S, Cy - 13 * S), FVector2D(Cx + 6 * S, Cy - 13 * S), Accent);
+	for (int32 k = 0; k < 4; ++k)
+	{
+		const FVector2D A = Scr(SwarmQuad::MotorPos(P, k));
+		const double Wm = P.WMax * B.Eta[k];
+		const float Fr = (float)FMath::Clamp(B.Om[k] / FMath::Max(Wm, 1.0), 0.0, 1.0);
+		const FLinearColor C = FMath::Lerp(FLinearColor(0.2f, 0.6f, 0.95f), FLinearColor(0.9f, 0.25f, 0.15f), FMath::Clamp((Fr - 0.4f) / 0.55f, 0.f, 1.f));
+		const float R = 17 * S;
+		for (int32 a = 0; a < 20; ++a)
+		{
+			const float A0 = a / 20.f * 2 * PI, A1 = (a + 1) / 20.f * 2 * PI;
+			Tri(A, A + FVector2D(FMath::Cos(A0), FMath::Sin(A0)) * R, A + FVector2D(FMath::Cos(A1), FMath::Sin(A1)) * R, FLinearColor(C.R, C.G, C.B, 0.25f + 0.6f * Fr));
+		}
+		if (B.Eta[k] < 0.99) { Frame(A.X - R, A.Y - R, 2 * R, 2 * R, FLinearColor(0.85f, 0.2f, 0.1f), 2.f); }
+		Text(FString::Printf(TEXT("%.1fk"), B.Om[k] * 60.0 / (2 * PI) / 1000.0), A.X, A.Y - 7 * S, 9.5f, Ink, true, 1, false);
+		Text(SwarmQuad::MotorSpin(k) > 0 ? TEXT("↺") : TEXT("↻"), A.X, A.Y + 22 * S * (A.Y > Cy ? 1.f : -1.4f), 9, Dim, false, 1, false);
+	}
+	Text(TEXT("转速（千转/分）"), Cx, Y + H - 22 * S, 9.5f, Dim, false, 1);
+
+	// 数值
+	const FVector E = SwarmQuad::Euler(B.Q);
+	const double Twr = P.MaxThrust() * FMath::Square(FMath::Clamp(B.Voltage / P.VFull, 0.5, 1.0)) / (P.Mass * 9.81);
+	const float Tx = X + 150 * S;
+	float Ty = Y + 38 * S;
+	auto Row = [&](const FString& K, const FString& V, const FLinearColor& C)
+	{
+		Text(K, Tx, Ty, 10.5f, Dim); Text(V, X + W - 14 * S, Ty, 10.5f, C, false, 2); Ty += 20 * S;
+	};
+	Row(TEXT("滚转/俯仰"), FString::Printf(TEXT("%+.1f° / %+.1f°"), FMath::RadiansToDegrees(E.X), -FMath::RadiansToDegrees(E.Y)), Ink);
+	Row(TEXT("推力"), FString::Printf(TEXT("%.2f N · 推重比 %.1f"), B.ThrustTotal, Twr), B.bSaturated ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
+	Row(TEXT("空速/风速"), FString::Printf(TEXT("%.2f / %.2f m/s"), B.AirVel.Size(), B.Wind.Size()), Ink);
+	Row(TEXT("气动阻力"), FString::Printf(TEXT("%.3f N"), B.Drag.Size()), Ink);
+	Row(TEXT("地面效应"), FString::Printf(TEXT("×%.3f"), B.GroundEffect), B.GroundEffect > 1.01 ? Accent : Ink);
+	Row(TEXT("下洗"), M->Uavs.IsValidIndex(B.DownwashFrom) ? FString::Printf(TEXT("%.2f m/s ← %s ×%.2f"), B.DownwashW, *M->Uavs[B.DownwashFrom].Name, B.DownwashFactor) : FString(TEXT("无")),
+		M->Uavs.IsValidIndex(B.DownwashFrom) ? FLinearColor(0.55f, 0.25f, 0.75f) : Ink);
+	Row(TEXT("电池"), FString::Printf(TEXT("%.2f V · %.1f A · %.0f W"), B.Voltage, B.Current, B.Power), U.Battery < 0.25 ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
+	if (U.Control == EControl::Auto) Row(TEXT("速度跟踪"), FString::Printf(TEXT("误差 %.1f cm/s%s"), B.VelErr * 100.0, B.bSaturated ? TEXT(" · 饱和") : TEXT("")), B.bSaturated ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
+	else Row(TEXT("位置误差"), FString::Printf(TEXT("%.1f cm%s"), B.TrackErr * 100.0, B.bSaturated ? TEXT(" · 饱和") : TEXT("")), B.bSaturated ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
+	if (U.bActuatorFault) Text(FString::Printf(TEXT("电机 %d 效能 %.0f%%（执行器故障）"), U.Id % 4 + 1, B.Eta[U.Id % 4] * 100), Tx, Ty, 10, FLinearColor(0.85f, 0.45f, 0.f));
+}
+
 void ASwarmHUD::DrawPip(float X, float Y, float W)
 {
 	UTextureRenderTarget2D* RT = Cam->GetPipTarget();
@@ -786,7 +844,7 @@ void ASwarmHUD::DrawHelp()
 		TEXT("视角"),
 		TEXT("1 全局环绕（无操作时自动旋转）"), TEXT("2 自由漫游（WASD 移动 Q/E 升降 Shift 加速）"), TEXT("3 跟随选中无人机"), TEXT("4 机载相机（右键转动云台，滚轮变焦）"),
 		TEXT("5 子群侧视（G 切换子群）"), TEXT("6 全局俯视（WASD 平移）"), TEXT("7 地面观察（任务点仰视）"), TEXT("8 自动巡览（自动运镜，事件自动跟拍）"),
-		TEXT(""), TEXT("鼠标：右键拖动旋转 · 滚轮缩放 · 左键选中（再点进入跟随）"), TEXT("Tab / ← → 切换无人机    P 画中画开关"),
+		TEXT(""), TEXT("鼠标：右键拖动旋转 · 滚轮缩放 · 左键选中（再点进入跟随）"), TEXT("Tab / ← → 切换无人机"),
 		TEXT(""), TEXT("交互飞行"), TEXT("M 手动驾驶选中无人机 / 交还集群自主"), TEXT("W/S 前后  A/D 左右  E/Q 升降  ←/→ 偏航  Shift 加速") };
 	const TCHAR* Right[] = {
 		TEXT("仿真与事件"),
@@ -794,7 +852,7 @@ void ASwarmHUD::DrawHelp()
 		TEXT("Z 气流扰动    X 通信干扰    C 执行器故障"), TEXT("V 通信故障    B 新增任务点    N 随机事件"),
 		TEXT(""), TEXT("显示"),
 		TEXT("L 通信拓扑    J 数据包流动    T 航迹"), TEXT("K 标签    F 相机视场    U 全局真值/集群视角"),
-		TEXT("Y 切换照明    I 画质档位"), TEXT("F1 隐藏界面    H 关闭帮助    Esc 退出"),
+		TEXT("Y 切换照明    I 画质档位    0 受力矢量"), TEXT("P 右侧面板：动力学 / 画中画 / 关"), TEXT("F1 隐藏界面    H 关闭帮助    Esc 退出"),
 		TEXT(""), TEXT("实验设置"), TEXT("O 设置机队规模（2–48 架）"), TEXT("Backspace 收回选中无人机的 API 控制") };
 	float Cy = Y + 44 * S;
 	for (const TCHAR* L : Left) { const FString Ls(L); const bool bH = Cy == Y + 44 * S || Ls == TEXT("交互飞行"); Text(L, X + 24 * S, Cy, bH ? 13.f : 11.5f, bH ? Accent : Ink, bH); Cy += 26 * S; }
