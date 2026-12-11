@@ -53,7 +53,8 @@ public:
 	int32 FleetSize = 6;
 	int32 NumGroups = 2, NumSurvey = 2, NumDelivery = 2, NumRelay = 1, NumSupport = 1;
 	void SetFleetSize(int32 N, bool bResetNow);
-	static constexpr int32 MinFleet = 2, MaxFleet = 48;
+	static constexpr int32 MinFleet = 2;
+	static constexpr int32 MaxFleet = 48;
 	static void ComputeComposition(int32 N, int32& Groups, int32& Survey, int32& Exec, int32& Relay, int32& Support);
 	int32 PilotedUav() const { return Uavs.IndexOfByPredicate([](const FUavSim& U) { return U.Control == EControl::Manual; }); }
 
