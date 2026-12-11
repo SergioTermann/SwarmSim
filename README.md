@@ -6,6 +6,10 @@
 
 ![全局俯视：子群任务区、通信拓扑、任务点与气流扰动区](docs/images/topdown.jpg)
 
+**演示视频**（2 分 32 秒，中文字幕已嵌入画面）：12 架无人机起飞编队、感知搜索、执行器故障与簇首改选、通信干扰、气流扰动、群聚能力估计、Python API 接管。点击图片观看，或[下载视频](docs/video/swarmsim_demo.mp4)；字幕文本见 [subtitles_zh.srt](docs/video/subtitles_zh.srt)。
+
+[![演示视频：执行器故障后飞控重新分配推力](docs/images/video_cover.jpg)](docs/video/swarmsim_demo.mp4)
+
 ---
 
 ## 1. 快速开始
@@ -350,6 +354,7 @@ SwarmSim/
 │   ├── SwarmEnvironment.*      室内照明、天空光、后处理、照明预设
 │   └── SwarmGameMode.*         启动流程与键鼠交互（含键盘驾驶、-autoshot）
 ├── docs/images/                README 截图
+├── docs/video/                 演示视频（字幕已嵌入）与字幕文本
 └── Tools/
     ├── swarm_api.py            交互飞行 Python 客户端（类 AirSim）
     ├── api_demo.py             API 飞行示例
