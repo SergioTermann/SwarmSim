@@ -53,8 +53,10 @@ namespace
 	FObj Cohesion(const FCohesion& C)
 	{
 		FObj O = MakeShared<FJsonObject>();
-		O->SetNumberField(TEXT("behavior"), C[0]); O->SetNumberField(TEXT("structure"), C[1]); O->SetNumberField(TEXT("self_organization"), C[2]);
-		O->SetNumberField(TEXT("environment"), C[3]); O->SetNumberField(TEXT("overall"), C[4]);
+		O->SetNumberField(TEXT("motion"), C[0]); O->SetNumberField(TEXT("space"), C[1]);
+		O->SetNumberField(TEXT("behavior"), C[0]); O->SetNumberField(TEXT("structure"), C[3]); O->SetNumberField(TEXT("self_organization"), C[4]);
+		O->SetNumberField(TEXT("safety"), C[2]); O->SetNumberField(TEXT("topology"), C[3]);
+		O->SetNumberField(TEXT("task_progress"), C[4]); O->SetNumberField(TEXT("overall"), C[5]);
 		return O;
 	}
 	double GetNum(const FObj& P, const TCHAR* K, double Def)
@@ -218,7 +220,7 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		O->SetBoolField(TEXT("arrived"), U.Control == EControl::Auto ? true : U.bArrived);
 		O->SetStringField(TEXT("strategy"), U.Strategy == EStrategy::Cooperate ? TEXT("cooperate") : TEXT("defect"));
 		O->SetNumberField(TEXT("neighbors"), U.Neighbors.Num());
-		O->SetNumberField(TEXT("estimated_capability"), U.Est[4]);
+		O->SetNumberField(TEXT("estimated_capability"), U.Est[5]);
 		O->SetBoolField(TEXT("actuator_fault"), U.bActuatorFault);
 		O->SetBoolField(TEXT("comm_fault"), U.bCommFault);
 

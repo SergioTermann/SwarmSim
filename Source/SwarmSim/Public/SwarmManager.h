@@ -23,7 +23,7 @@ struct FCommLink
  * 仿真核心：
  *  研究内容1 多模态有限合作机制：K-means 分组调配、加权簇首选举、组内合作任务分配、组间市场竞拍迁移、预测式分布式控制
  *  研究内容2 群体行为-状态自适应演化：有限状态机 + 多元公共品演化博弈（费米规则 + 合作竞争机制）
- *  研究内容3 群聚能力表征与不完备信息下分布式动态估计：四维效能 + 动态平均一致性估计（丢包）
+ *  研究内容3 群聚能力表征与不完备信息下分布式动态估计：五维 SCI + 动态平均一致性估计（丢包）
  *  研究内容4 集成仿真：不确定随机事件注入、三维视景、UDP 接口
  */
 UCLASS()
@@ -86,7 +86,7 @@ public:
 	FCohesion Truth, EstMean, EstMin, EstMax;
 	TArray<FCohesion> TruthHist, EstHist, EstMinHist, EstMaxHist;
 	TArray<float> CoopHist;
-	float Weights[4] = { 0.30f, 0.25f, 0.25f, 0.20f };
+	float Weights[5] = { 0.20f, 0.20f, 0.20f, 0.20f, 0.20f };
 	double Lambda2 = 0;
 	int32 GiantSize = 0;
 	int32 BaseLinked = 0;

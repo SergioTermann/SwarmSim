@@ -40,6 +40,7 @@ private:
 	void Ln(float X1, float Y1, float X2, float Y2, const FLinearColor& C, float Th = 1.f);
 
 	void DrawTopBar();
+	void DrawIncidentStatus();
 	void DrawSwarmPanel(float X, float Y, float W);
 	void DrawCohesionPanel(float X, float Y, float W);
 	void DrawEventLog(float X, float Y, float W, float H);

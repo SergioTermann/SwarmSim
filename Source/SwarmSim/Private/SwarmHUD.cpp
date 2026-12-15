@@ -196,6 +196,7 @@ void ASwarmHUD::DrawHUD()
 		const float W = Canvas->ClipX, H = Canvas->ClipY;
 		DrawTopBar();
 		DrawCameraBar();
+		DrawIncidentStatus();
 		DrawSwarmPanel(14 * S, 70 * S, 372 * S);
 		DrawCohesionPanel(W - 14 * S - 430 * S, 70 * S, 430 * S);
 		DrawEventLog(14 * S, H - 14 * S - 200 * S, 740 * S, 200 * S);
@@ -362,6 +363,67 @@ void ASwarmHUD::DrawTopBar()
 	Text(FString::Printf(TEXT("%s    %s    视角：%s"), *Sp, *Tod, SwarmText::CamName(Cam->GetMode())), W - 20 * S, 36 * S, 11.5f, M->bPaused ? FLinearColor(0.82f, 0.48f, 0.f) : Dim, false, 2);
 }
 
+void ASwarmHUD::DrawIncidentStatus()
+{
+	const float ScreenW = Canvas->ClipX;
+	int32 ActuatorFaults = 0, CommFaults = 0, Forced = 0, Jammed = 0, InterferenceZones = 0;
+	FString Aircraft;
+	for (const FUavSim& U : M->Uavs)
+	{
+		if (U.bActuatorFault) ActuatorFaults++;
+		if (U.bCommFault) CommFaults++;
+		if ((U.bActuatorFault || U.bCommFault) && Aircraft.Len() < 90)
+		{
+			if (!Aircraft.IsEmpty()) Aircraft += TEXT("  ·  ");
+			Aircraft += U.Name;
+			Aircraft += U.bActuatorFault && U.bCommFault ? TEXT(" 双重") : U.bActuatorFault ? TEXT(" 执行器") : TEXT(" 通信");
+		}
+		if (U.State == EUavState::ForcedLanding) Forced++;
+		if (U.bInInterference) Jammed++;
+	}
+	for (const FHazard& H : M->Hazards) if (H.bAlive && H.Type == EHazardType::Interference) InterferenceZones++;
+	if (ActuatorFaults == 0 && CommFaults == 0 && Forced == 0 && InterferenceZones == 0) return;
+
+	const float CardW = FMath::Min(326 * S, (ScreenW - 40 * S) * 0.48f), CardH = 49 * S, Gap = 10 * S;
+	const int32 CardCount = (ActuatorFaults || CommFaults || Forced ? 1 : 0) + (InterferenceZones ? 1 : 0);
+	const float TotalW = CardCount * CardW + (CardCount - 1) * Gap;
+	const float X0 = (ScreenW - TotalW) * 0.5f;
+	const float Y0 = 101 * S;
+	float X = X0;
+	if (ActuatorFaults || CommFaults || Forced)
+	{
+		const FLinearColor Red(0.72f, 0.20f, 0.16f);
+		Rect(X, Y0, CardW, CardH, FLinearColor(0.10f, 0.075f, 0.075f, 0.97f));
+		Rect(X, Y0, 5 * S, CardH, Red);
+		Frame(X, Y0, CardW, CardH, FLinearColor(Red.R, Red.G, Red.B, 0.88f), 1.f);
+		const FString Head = FString::Printf(TEXT("故障告警   执行器 %d  ·  通信 %d  · 迫降 %d"), ActuatorFaults, CommFaults, Forced);
+		Text(Head, X + 15 * S, Y0 + 7 * S, 11.5f, FLinearColor(1.f, 0.82f, 0.78f), true);
+		Text(Aircraft.IsEmpty() ? TEXT("飞行器已进入迫降状态") : Aircraft, X + 15 * S, Y0 + 27 * S, 10.5f, FLinearColor(0.94f, 0.91f, 0.90f));
+		X += CardW + Gap;
+	}
+	if (InterferenceZones)
+	{
+		const FLinearColor Violet(0.49f, 0.34f, 0.61f);
+		Rect(X, Y0, CardW, CardH, FLinearColor(0.085f, 0.07f, 0.10f, 0.97f));
+		Rect(X, Y0, 5 * S, CardH, Violet);
+		Frame(X, Y0, CardW, CardH, FLinearColor(Violet.R, Violet.G, Violet.B, 0.92f), 1.f);
+		Text(FString::Printf(TEXT("通信干扰   区域 %d  ·  影响 %d 架"), InterferenceZones, Jammed), X + 15 * S, Y0 + 7 * S, 11.5f, FLinearColor(0.91f, 0.83f, 0.97f), true);
+		int32 LostLinks = 0;
+		for (int32 i = 0; i < M->Uavs.Num(); ++i)
+		{
+			const FUavSim& A = M->Uavs[i];
+			for (int32 j = i + 1; j < M->Uavs.Num(); ++j)
+			{
+				const FUavSim& B = M->Uavs[j];
+				if (!A.IsActive() || !B.IsActive() || (!A.bInInterference && !B.bInInterference) || A.Neighbors.Contains(j)) continue;
+				const double R = 0.5 * ((A.Role == EUavRole::Relay ? 2600.0 : 1500.0) + (B.Role == EUavRole::Relay ? 2600.0 : 1500.0));
+				if (FVector::Dist(A.Pos, B.Pos) < R) LostLinks++;
+			}
+		}
+		Text(FString::Printf(TEXT("通信链路中断 %d 条   ·   紫色区域为干扰范围"), LostLinks), X + 15 * S, Y0 + 27 * S, 10.5f, FLinearColor(0.93f, 0.90f, 0.95f));
+	}
+}
+
 void ASwarmHUD::DrawCameraBar()
 {
 	const float W = Canvas->ClipX;
@@ -432,41 +494,39 @@ void ASwarmHUD::DrawSwarmPanel(float X, float Y, float W)
 void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 {
 	const float H = 478 * S;
-	Panel(X, Y, W, H, TEXT("群聚能力动态估计（研究内容三）"));
+	Panel(X, Y, W, H, TEXT("群聚能力综合指数（SCI 五维动态估计）"));
 	// 雷达图
 	const FVector2D C(X + 112 * S, Y + 150 * S);
 	const float R = 78 * S;
-	auto Axis = [&](int32 k, float V) { const float A = -PI / 2 + k * PI / 2; return C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R * V; };
+	auto Axis = [&](int32 k, float V) { const float A = -PI / 2 + k * 2 * PI / 5; return C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R * V; };
 	for (int32 ring = 1; ring <= 4; ++ring)
 	{
 		const float V = ring / 4.f;
-		for (int32 k = 0; k < 4; ++k) { const FVector2D A = Axis(k, V), B = Axis((k + 1) % 4, V); Ln(A.X, A.Y, B.X, B.Y, FLinearColor(0, 0, 0, ring == 4 ? 0.3f : 0.1f)); }
+		for (int32 k = 0; k < 5; ++k) { const FVector2D A = Axis(k, V), B = Axis((k + 1) % 5, V); Ln(A.X, A.Y, B.X, B.Y, FLinearColor(0, 0, 0, ring == 4 ? 0.3f : 0.1f)); }
 	}
-	for (int32 k = 0; k < 4; ++k) { const FVector2D A = Axis(k, 1.f); Ln(C.X, C.Y, A.X, A.Y, FLinearColor(0, 0, 0, 0.15f)); }
+	for (int32 k = 0; k < 5; ++k) { const FVector2D A = Axis(k, 1.f); Ln(C.X, C.Y, A.X, A.Y, FLinearColor(0, 0, 0, 0.15f)); }
 	// 估计区间（最小/最大）
-	for (int32 k = 0; k < 4; ++k)
+	for (int32 k = 0; k < 5; ++k)
 	{
 		const FVector2D A0 = Axis(k, M->EstMin[k]), A1 = Axis(k, M->EstMax[k]);
 		Ln(A0.X, A0.Y, A1.X, A1.Y, EstC * FLinearColor(0, 0, 0, 0.6f), 4.f * S);
 	}
-	for (int32 k = 0; k < 4; ++k)
+	for (int32 k = 0; k < 5; ++k)
 	{
-		const FVector2D A = Axis(k, M->Truth[k]), B = Axis((k + 1) % 4, M->Truth[(k + 1) % 4]);
+		const FVector2D A = Axis(k, M->Truth[k]), B = Axis((k + 1) % 5, M->Truth[(k + 1) % 5]);
 		Tri(C, A, B, FLinearColor(TruthC.R, TruthC.G, TruthC.B, 0.22f));
 		Ln(A.X, A.Y, B.X, B.Y, TruthC, 2.f * S);
-		const FVector2D Ea = Axis(k, M->EstMean[k]), Eb = Axis((k + 1) % 4, M->EstMean[(k + 1) % 4]);
+		const FVector2D Ea = Axis(k, M->EstMean[k]), Eb = Axis((k + 1) % 5, M->EstMean[(k + 1) % 5]);
 		Ln(Ea.X, Ea.Y, Eb.X, Eb.Y, EstC, 1.6f * S);
 	}
-	static const TCHAR* Short[] = { TEXT("行为"), TEXT("结构"), TEXT("自组织"), TEXT("环境") };
-	const FVector2D Lp[4] = { Axis(0, 1.22f) - FVector2D(0, 6 * S), Axis(1, 1.1f) + FVector2D(4 * S, -8 * S), Axis(2, 1.1f) + FVector2D(0, -2 * S), Axis(3, 1.1f) - FVector2D(4 * S, 8 * S) };
-	const int32 Al[4] = { 1, 0, 1, 2 };
-	for (int32 k = 0; k < 4; ++k) Text(Short[k], Lp[k].X, Lp[k].Y, 10.5f, Dim, false, Al[k]);
+	static const TCHAR* Short[] = { TEXT("运动"), TEXT("空间"), TEXT("安全"), TEXT("拓扑"), TEXT("任务") };
+	for (int32 k = 0; k < 5; ++k) { const FVector2D P = Axis(k, 1.19f); Text(Short[k], P.X, P.Y - 5 * S, 10.f, Dim, false, P.X < C.X - 8 * S ? 2 : (P.X > C.X + 8 * S ? 0 : 1)); }
 
 	// 指标列表
 	float Lx = X + 222 * S, Ly = Y + 52 * S;
 	Text(TEXT("真值"), Lx + 118 * S, Ly - 16 * S, 9.5f, TruthC, false, 2);
 	Text(TEXT("估计"), Lx + 186 * S, Ly - 16 * S, 9.5f, EstC, false, 2);
-	for (int32 k = 0; k < 4; ++k)
+	for (int32 k = 0; k < 5; ++k)
 	{
 		Text(SwarmText::MetricName(k), Lx, Ly, 11, Ink);
 		Text(FString::Printf(TEXT("%.2f"), M->Truth[k]), Lx + 118 * S, Ly, 11, TruthC, true, 2);
@@ -478,8 +538,8 @@ void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 	// 综合指标
 	float Ty = Y + 248 * S;
 	Text(TEXT("综合群聚能力"), X + 14 * S, Ty, 12, Ink, true);
-	Text(FString::Printf(TEXT("%.3f"), M->Truth[4]), X + 140 * S, Ty - 5 * S, 20, TruthC, true);
-	Text(FString::Printf(TEXT("分布式估计 %.3f  [%.2f, %.2f]   RMSE %.3f"), M->EstMean[4], M->EstMin[4], M->EstMax[4], M->EstRmse), X + 225 * S, Ty + 2 * S, 10, EstC);
+	Text(FString::Printf(TEXT("%.3f"), M->Truth[5]), X + 140 * S, Ty - 5 * S, 20, TruthC, true);
+	Text(FString::Printf(TEXT("分布式估计 %.3f  [%.2f, %.2f]   RMSE %.3f"), M->EstMean[5], M->EstMin[5], M->EstMax[5], M->EstRmse), X + 225 * S, Ty + 2 * S, 10, EstC);
 
 	// 时间序列
 	const float Gx = X + 40 * S, Gy = Y + 284 * S, Gw = W - 56 * S, Gh = 150 * S;
@@ -494,12 +554,12 @@ void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 	const int32 Span = 300;
 	auto Px = [&](int32 i) { return Gx + Gw * (float)(i + (Span - N)) / (Span - 1); };
 	auto Py = [&](float V) { return Gy + Gh * (1 - FMath::Clamp(V, 0.f, 1.f)); };
-	for (int32 i = 0; i < N; ++i) Ln(Px(i), Py(M->EstMinHist[i][4]), Px(i), Py(M->EstMaxHist[i][4]), FLinearColor(EstC.R, EstC.G, EstC.B, 0.16f), FMath::Max(1.f, Gw / Span));
+	for (int32 i = 0; i < N; ++i) Ln(Px(i), Py(M->EstMinHist[i][5]), Px(i), Py(M->EstMaxHist[i][5]), FLinearColor(EstC.R, EstC.G, EstC.B, 0.16f), FMath::Max(1.f, Gw / Span));
 	for (int32 i = 1; i < N; ++i)
 	{
 		Ln(Px(i - 1), Py(M->CoopHist[i - 1]), Px(i), Py(M->CoopHist[i]), CoopC * FLinearColor(0, 0, 0, 0.75f), 1.2f * S);
-		Ln(Px(i - 1), Py(M->EstHist[i - 1][4]), Px(i), Py(M->EstHist[i][4]), EstC, 1.6f * S);
-		Ln(Px(i - 1), Py(M->TruthHist[i - 1][4]), Px(i), Py(M->TruthHist[i][4]), TruthC, 2.f * S);
+		Ln(Px(i - 1), Py(M->EstHist[i - 1][5]), Px(i), Py(M->EstHist[i][5]), EstC, 1.6f * S);
+		Ln(Px(i - 1), Py(M->TruthHist[i - 1][5]), Px(i), Py(M->TruthHist[i][5]), TruthC, 2.f * S);
 	}
 	// 事件标记
 	for (const FSwarmEventLog& E : M->Events)
@@ -636,10 +696,11 @@ void ASwarmHUD::DrawSelected(float X, float Y, float W)
 	Text(FString::Printf(TEXT("任务：%s    剩余任务容量 %d"), *Task, U.Payload), X + 14 * S, Cy, 11, Ink); Cy += 19 * S;
 	Text(FString::Printf(TEXT("通信邻居 %d    地面站%s"), U.Neighbors.Num(), U.bLinkedToBase ? TEXT("直连") : TEXT("不可直达")), X + 14 * S, Cy, 11, Ink); Cy += 19 * S;
 	FString F = TEXT("正常");
-	if (U.bActuatorFault) F = FString::Printf(TEXT("执行器失效 ρ=%.2f  偏置 %.3f"), U.Rho, U.Bias);
-	if (U.bCommFault) F += TEXT("  通信降级");
-	Text(FString::Printf(TEXT("健康：%s"), *F), X + 14 * S, Cy, 11, (U.bActuatorFault || U.bCommFault) ? FLinearColor(0.82f, 0.48f, 0.f) : Ink); Cy += 19 * S;
-	Text(FString::Printf(TEXT("本机对群聚能力的估计 %.3f（真值 %.3f，误差 %+.3f）"), U.Est[4], M->Truth[4], U.Est[4] - M->Truth[4]), X + 14 * S, Cy, 10.5f, EstC);
+	if (U.bActuatorFault && U.bCommFault) F = FString::Printf(TEXT("双重故障：电机 %d 效能 %.0f%% · 通信半径 35%%"), U.Id % 4 + 1, U.Rho * 100);
+	else if (U.bActuatorFault) F = FString::Printf(TEXT("执行器故障：电机 %d 效能 %.0f%% · 偏置 %.3f rad/s"), U.Id % 4 + 1, U.Rho * 100, U.Bias);
+	else if (U.bCommFault) F = TEXT("通信故障：发射功率降低 · 半径缩至 35%");
+	Text(FString::Printf(TEXT("健康：%s"), *F), X + 14 * S, Cy, 11, (U.bActuatorFault || U.bCommFault) ? FLinearColor(0.9f, 0.2f, 0.08f) : Ink); Cy += 19 * S;
+	Text(FString::Printf(TEXT("本机 SCI 估计 %.3f（真值 %.3f，误差 %+.3f）"), U.Est[5], M->Truth[5], U.Est[5] - M->Truth[5]), X + 14 * S, Cy, 10.5f, EstC);
 }
 
 void ASwarmHUD::DrawDynamics(float X, float Y, float W)
@@ -742,7 +803,34 @@ void ASwarmHUD::DrawWorldLabels()
 	{
 		if (!Hz.bAlive) continue;
 		const FVector W = FVector(Hz.Pos.X, Hz.Pos.Y, Hz.Pos.Z + (Hz.Type == EHazardType::Storm ? 1750 : Hz.Radius + 200)) * 100;
-		if (Proj(W, P)) Text(Hz.Type == EHazardType::Storm ? FString::Printf(TEXT("气流扰动区  剩余 %.0f s"), SwarmLab::Time(Hz.Life - Hz.Age)) : FString::Printf(TEXT("通信干扰区  剩余 %.0f s"), SwarmLab::Time(Hz.Life - Hz.Age)), P.X, P.Y, 11, Hz.Type == EHazardType::Storm ? FLinearColor(0.75f, 0.85f, 1.f) : FLinearColor(0.85f, 0.5f, 1.f), true, 1);
+		if (!Proj(W, P)) continue;
+		if (Hz.Type == EHazardType::Storm)
+		{
+			Text(FString::Printf(TEXT("气流扰动区  半径 %.1f m  ·  剩余 %.0f s"), SwarmLab::Len(Hz.Radius), SwarmLab::Time(Hz.Life - Hz.Age)), P.X, P.Y, 11, FLinearColor(0.75f, 0.85f, 1.f), true, 1);
+		}
+		else
+		{
+			int32 Affected = 0, LostLinks = 0;
+			for (int32 i = 0; i < M->Uavs.Num(); ++i)
+			{
+				const FUavSim& A = M->Uavs[i];
+				if (A.bInInterference) Affected++;
+				for (int32 j = i + 1; j < M->Uavs.Num(); ++j)
+				{
+					const FUavSim& Other = M->Uavs[j];
+					if (!A.IsActive() || !Other.IsActive() || (!A.bInInterference && !Other.bInInterference) || A.Neighbors.Contains(j)) continue;
+					const double R = 0.5 * ((A.Role == EUavRole::Relay ? 2600.0 : 1500.0) + (Other.Role == EUavRole::Relay ? 2600.0 : 1500.0));
+					if (FVector::Dist(A.Pos, Other.Pos) < R) LostLinks++;
+				}
+			}
+			const FString Tag = FString::Printf(TEXT("通信干扰  ·  影响 %d 架  ·  断链 %d 条  ·  剩余 %.0f s"), Affected, LostLinks, SwarmLab::Time(Hz.Life - Hz.Age));
+			const FVector2D TagSize = Measure(Tag, 12, true);
+			const float TagW = TagSize.X + 26 * S, TagH = 27 * S;
+			Rect(P.X - TagW * 0.5f, P.Y - TagH * 0.5f, TagW, TagH, FLinearColor(0.08f, 0.07f, 0.1f, 0.94f));
+			Rect(P.X - TagW * 0.5f, P.Y - TagH * 0.5f, 4 * S, TagH, FLinearColor(0.58f, 0.38f, 0.7f));
+			Frame(P.X - TagW * 0.5f, P.Y - TagH * 0.5f, TagW, TagH, FLinearColor(0.58f, 0.38f, 0.7f, 0.75f), 1.f);
+			Text(Tag, P.X, P.Y - 7 * S, 12, FLinearColor(0.95f, 0.9f, 0.98f), true, 1);
+		}
 	}
 	// 无人机
 	for (int32 i = 0; i < M->Uavs.Num(); ++i)
@@ -760,10 +848,33 @@ void ASwarmHUD::DrawWorldLabels()
 		if (U.bHead) L = FString::Printf(TEXT("[簇首] %s"), *U.Name);
 		const EUavState Sh = U.Shown();
 		if (Sh == EUavState::Isolated || Sh == EUavState::Avoiding || Sh == EUavState::Migrating || Sh == EUavState::ForcedLanding || Sh == EUavState::Returning) L += FString::Printf(TEXT(" · %s"), SwarmText::StateName(Sh));
-		if (U.bActuatorFault || U.bCommFault) L += TEXT(" · 故障");
+		if (U.bActuatorFault && U.bCommFault) L += TEXT(" · 执行器故障 + 通信衰减");
+		else if (U.bActuatorFault) L += FString::Printf(TEXT(" · 执行器故障 ρ=%.2f"), U.Rho);
+		else if (U.bCommFault) L += TEXT(" · 通信半径 35%");
 		if (U.Control != EControl::Auto) L = FString::Printf(TEXT("%s · %s"), *L, U.Control == EControl::Api ? TEXT("API") : TEXT("手动"));
 		const float Sz = U.bHead || i == M->Selected ? 11.f : 9.5f;
-		Text(L, P.X, P.Y - 14 * S, Sz, U.Control != EControl::Auto ? FMath::Lerp(ControlColor(U.Control), FLinearColor::White, 0.35f) : i == M->Selected ? FLinearColor::White : Gc, U.bHead || i == M->Selected || U.Control != EControl::Auto, 1);
+		const FLinearColor LabelColor = U.bActuatorFault && U.bCommFault ? FLinearColor(0.82f, 0.32f, 0.18f)
+			: U.bActuatorFault ? FLinearColor(0.84f, 0.26f, 0.20f)
+			: U.bCommFault ? FLinearColor(0.56f, 0.42f, 0.68f)
+			: U.Control != EControl::Auto ? FMath::Lerp(ControlColor(U.Control), FLinearColor::White, 0.35f)
+			: i == M->Selected ? FLinearColor::White : Gc;
+		const bool bFaultLabel = U.bActuatorFault || U.bCommFault || Sh == EUavState::ForcedLanding;
+		const bool bBold = U.bHead || i == M->Selected || U.Control != EControl::Auto || bFaultLabel;
+		if (bFaultLabel)
+		{
+			const FVector2D LabelSize = Measure(L, Sz, bBold);
+			const float LabelW = LabelSize.X + 18 * S, LabelH = 23 * S;
+			const float LabelX = P.X - LabelW * 0.5f, LabelY = P.Y - 25 * S;
+			const FLinearColor BadgeColor = Sh == EUavState::ForcedLanding ? FLinearColor(0.78f, 0.18f, 0.15f) : LabelColor;
+			Rect(LabelX, LabelY, LabelW, LabelH, FLinearColor(0.07f, 0.075f, 0.085f, 0.96f));
+			Rect(LabelX, LabelY, 4 * S, LabelH, BadgeColor);
+			Frame(LabelX, LabelY, LabelW, LabelH, FLinearColor(BadgeColor.R, BadgeColor.G, BadgeColor.B, 0.8f), 1.f);
+			Text(L, P.X, P.Y - 19 * S, Sz, FLinearColor(0.98f, 0.96f, 0.94f), true, 1);
+		}
+		else
+		{
+			Text(L, P.X, P.Y - 14 * S, Sz, LabelColor, bBold, 1);
+		}
 	}
 }
 
@@ -869,7 +980,7 @@ void ASwarmHUD::DrawSummary()
 	float Cy = Y + 44 * S;
 	auto Row = [&](const FString& K, const FString& V) { Text(K, X + 30 * S, Cy, 12, Dim); Text(V, X + Pw - 30 * S, Cy, 12, Ink, true, 2); Cy += 26 * S; };
 	Row(TEXT("任务执行"), FString::Printf(TEXT("%d / %d 次"), M->KitsDelivered, M->KitsDemand));
-	Row(TEXT("综合群聚能力（真值 / 分布式估计）"), FString::Printf(TEXT("%.3f / %.3f"), M->Truth[4], M->EstMean[4]));
+	Row(TEXT("综合群聚能力 SCI（真值 / 分布式估计）"), FString::Printf(TEXT("%.3f / %.3f"), M->Truth[5], M->EstMean[5]));
 	Row(TEXT("组间迁移成交 / 簇首轮换"), FString::Printf(TEXT("%d / %d"), M->Migrations, M->HeadChangesTotal));
 	int32 Forced = 0; for (const FUavSim& U : M->Uavs) Forced += U.State == EUavState::ForcedLanding;
 	Row(TEXT("应急降落"), FString::Printf(TEXT("%d 架"), Forced));

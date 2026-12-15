@@ -4,6 +4,12 @@
 namespace
 {
 	double Clamp01(double V) { return FMath::Clamp(V, 0.0, 1.0); }
+	FVector MetricVelocity(const FUavSim& U)
+	{
+		return U.Control == EControl::Auto
+			? FVector(FMath::Cos(U.Course) * U.Speed, FMath::Sin(U.Course) * U.Speed, U.ClimbRate)
+			: U.QVel;
+	}
 }
 
 void ASwarmManager::ComputeLambda2()
@@ -62,110 +68,76 @@ void ASwarmManager::ComputeMetrics()
 	TArray<int32> Act;
 	for (const FUavSim& U : Uavs) if (U.IsActive() && U.State != EUavState::Assemble) Act.Add(U.Id);
 	const int32 NA = Act.Num();
-	int32 Alive = 0; for (const FUavSim& U : Uavs) if (U.State != EUavState::ForcedLanding) Alive++;
-
-	// ---- 行为效能：指令响应、航迹匹配、时间协同 ----
-	double Cmd = 0, Trk = 0; int32 NTrk = 0;
+	// 五项 SCI：局部速度有序、合理间距、最近碰撞裕度、通信图健康度、实际任务进度。
+	double SpeedSum = 0, MeanSpacing = 0, Compactness = 0, MinSeparation = TNumericLimits<double>::Max();
+	FVector Center = FVector::ZeroVector, MeanVel = FVector::ZeroVector;
+	for (int32 i : Act) { Center += Uavs[i].Pos; MeanVel += MetricVelocity(Uavs[i]); SpeedSum += MetricVelocity(Uavs[i]).Size(); }
+	if (NA) { Center /= NA; MeanVel /= NA; }
 	for (int32 i : Act)
 	{
 		const FUavSim& U = Uavs[i];
-		Cmd += FMath::Exp(-U.HeadingErr / 0.6);
-		if (U.State == EUavState::Formation && !U.bHead) { Trk += FMath::Exp(-U.SlotErr / 250.0); NTrk++; }
+		double Nearest = TNumericLimits<double>::Max();
+		for (int32 j : Act) if (j != i)
+		{
+			const double D = FVector::Dist(U.Pos, Uavs[j].Pos);
+			Nearest = FMath::Min(Nearest, D);
+			MinSeparation = FMath::Min(MinSeparation, D);
+		}
+		if (Nearest < TNumericLimits<double>::Max()) MeanSpacing += Nearest;
+		Compactness += FVector::DistSquared2D(U.Pos, Center);
 	}
-	Cmd = NA ? Cmd / NA : 1; Trk = NTrk ? Trk / NTrk : 0.9;
-	double TimeC = 0; int32 NG = 0;
-	for (int32 g = 0; g < Groups.Num(); ++g)
-	{
-		TArray<double> Eta;
-		for (int32 i : Act) { const FUavSim& U = Uavs[i]; if (U.Group == g && U.State == EUavState::Formation && !U.bHead) Eta.Add(U.SlotErr / FMath::Max(U.Speed, 10.0)); }
-		if (Eta.Num() < 2) continue;
-		double M = 0; for (double E : Eta) M += E; M /= Eta.Num();
-		double V = 0; for (double E : Eta) V += FMath::Square(E - M); V = FMath::Sqrt(V / Eta.Num());
-		TimeC += FMath::Exp(-V / 12.0); NG++;
-	}
-	TimeC = NG ? TimeC / NG : 0.9;
-	Truth[0] = Clamp01(0.4 * Cmd + 0.35 * Trk + 0.25 * TimeC);
-
-	// ---- 结构效能：通信连通（巨分量占比、代数连通度）、群聚可靠度、冲突消解 ----
-	int32 Near = 0;
-	for (int32 a = 0; a < NA; ++a) for (int32 b = a + 1; b < NA; ++b) if (FVector::Dist(Uavs[Act[a]].Pos, Uavs[Act[b]].Pos) < 35) Near++;
-	const double Conflict = Clamp01(Near / FMath::Max(1.0, 0.08 * NA));
-	const double GiantFrac = NA ? Clamp01((double)GiantSize / FMath::Max(1, NA)) : 0;
+	Truth[0] = SpeedSum > 1e-6 ? Clamp01(MeanVel.Size() / SpeedSum) : 0.0;
+	const double IdealSpacing = 420.0; // 仿真米；约 0.84 m 的理想最近邻间距
+	const double SpacingScore = NA > 1 ? FMath::Exp(-FMath::Square((MeanSpacing / NA - IdealSpacing) / IdealSpacing)) : 1.0;
+	const double RefRadius = FMath::Max(1.0, FMath::Sqrt((double)NA) * IdealSpacing * 0.5);
+	const double Rg = NA ? FMath::Sqrt(Compactness / NA) : 0.0;
+	const double CompactScore = NA ? FMath::Exp(-FMath::Max(0.0, Rg / RefRadius - 1.0)) : 0.0;
+	Truth[1] = Clamp01(0.55 * SpacingScore + 0.45 * CompactScore);
+	const double SafeScore = NA > 1 ? Clamp01((MinSeparation - 120.0) / 360.0) : 1.0;
+	Truth[2] = SafeScore;
+	const double GiantFrac = NA ? Clamp01((double)GiantSize / NA) : 0.0;
 	const double L2n = 1.0 - FMath::Exp(-Lambda2 / 0.5);
-	const double Reliab = (double)Alive / FMath::Max(1, Uavs.Num());
-	Truth[1] = Clamp01(0.35 * GiantFrac + 0.25 * L2n + 0.2 * Reliab + 0.2 * (1 - Conflict));
-
-	// ---- 自组织效能：簇首稳定、迁移成功率、任务覆盖率、合作率 ----
-	double HeadStab = 0;
-	for (const FGroup& G : Groups)
-	{
-		int32 Recent = 0; for (double T : G.HeadChangeTimes) if (SimTime - T < 90) Recent++;
-		HeadStab += FMath::Exp(-Recent / 2.5);
-	}
-	HeadStab /= FMath::Max(1, Groups.Num());
-	int32 Tenders = 0, Filled = 0; for (const FGroup& G : Groups) { Tenders += G.TendersIssued; Filled += G.TendersFilled; }
-	const double MigOk = Tenders ? (double)Filled / Tenders : 1.0;
-	int32 KnownNeed = 0, Covered = 0;
-	for (int32 s = 0; s < Sites.Num(); ++s)
-	{
-		const FSite& S = Sites[s];
-		if (!S.bActive || !S.bAnyKnown) continue;
-		KnownNeed += S.Demand; Covered += S.Delivered + S.Inflight;
-	}
-	const double Coverage = KnownNeed ? Clamp01((double)Covered / KnownNeed) : 1.0;
-	double Coop = 0; for (int32 i : Act) Coop += Uavs[i].Strategy == EStrategy::Cooperate; Coop = NA ? Coop / NA : 1;
-	Truth[2] = Clamp01(0.25 * HeadStab + 0.2 * MigOk + 0.3 * Coverage + 0.25 * Coop);
-
-	// ---- 环境效能：风险暴露、干扰下链路保持、任务进展 ----
-	int32 Exposed = 0, InIntf = 0; double IntfQ = 0;
-	for (int32 i : Act)
-	{
-		const FUavSim& U = Uavs[i];
-		if (U.bInStorm || U.bAvoiding) Exposed++;
-		if (U.bInInterference) { InIntf++; double Q = 0; for (float q : U.LinkQ) Q = FMath::Max(Q, (double)q); IntfQ += Q; }
-	}
-	const double Safety = NA ? 1.0 - (double)Exposed / NA : 1;
-	const double AntiJam = InIntf ? Clamp01(IntfQ / InIntf / 0.6) : 1.0;
-	const double Progress = KitsDemand ? (double)KitsDelivered / KitsDemand : 0;
-	Truth[3] = Clamp01(0.4 * Safety + 0.3 * AntiJam + 0.3 * Progress);
-	Truth[4] = Clamp01(Weights[0] * Truth[0] + Weights[1] * Truth[1] + Weights[2] * Truth[2] + Weights[3] * Truth[3]);
+	Truth[3] = Clamp01(0.55 * GiantFrac + 0.45 * L2n);
+	Truth[4] = KitsDemand > 0 ? Clamp01((double)KitsDelivered / KitsDemand) : 0.0;
+	double LogSci = 0.0;
+	for (int32 m = 0; m < 5; ++m) LogSci += Weights[m] * FMath::Loge(FMath::Max((double)Truth[m], 1e-4));
+	Truth[5] = Clamp01(FMath::Exp(LogSci));
 
 	// ---- 个体本地观测 z_i（仅使用自身与一跳邻居信息） ----
 	for (FUavSim& U : Uavs)
 	{
 		if (!U.IsActive()) continue;
-		double TrkI = U.State == EUavState::Formation && !U.bHead ? FMath::Exp(-U.SlotErr / 250.0) : 0.9;
-		double CmdI = FMath::Exp(-U.HeadingErr / 0.6);
-		double EtaV = 0.9;
+		const FVector MyVel = MetricVelocity(U);
+		FVector LocalCenter = U.Pos;
+		FVector LocalMeanVelocity = MyVel;
+		double LocalSpeedSum = MyVel.Size(), Near = TNumericLimits<double>::Max();
+		for (int32 n : U.Neighbors) LocalCenter += Uavs[n].Pos;
+		const int32 LocalCount = U.Neighbors.Num() + 1;
+		LocalCenter /= LocalCount;
+		for (int32 n : U.Neighbors)
 		{
-			TArray<double> E;
-			if (U.State == EUavState::Formation) E.Add(U.SlotErr / FMath::Max(U.Speed, 10.0));
-			for (int32 n : U.Neighbors) if (Uavs[n].Group == U.Group && Uavs[n].State == EUavState::Formation) E.Add(Uavs[n].SlotErr / FMath::Max(Uavs[n].Speed, 10.0));
-			if (E.Num() >= 2) { double M = 0; for (double e : E) M += e; M /= E.Num(); double V = 0; for (double e : E) V += FMath::Square(e - M); EtaV = FMath::Exp(-FMath::Sqrt(V / E.Num()) / 12.0); }
+			const FVector OtherVel = MetricVelocity(Uavs[n]);
+			LocalMeanVelocity += OtherVel;
+			LocalSpeedSum += OtherVel.Size();
+			Near = FMath::Min(Near, FVector::Dist(U.Pos, Uavs[n].Pos));
 		}
-		U.Obs[0] = Clamp01(0.4 * CmdI + 0.35 * TrkI + 0.25 * EtaV);
-
+		U.Obs[0] = LocalSpeedSum > 1e-6 ? Clamp01(LocalMeanVelocity.Size() / LocalSpeedSum) : 0.0;
+		const double LocalRefRadius = FMath::Max(1.0, FMath::Sqrt((double)LocalCount) * IdealSpacing * 0.5);
+		U.Obs[1] = U.Neighbors.Num() ? Clamp01(0.55 * FMath::Exp(-FMath::Square((Near - IdealSpacing) / IdealSpacing)) + 0.45 * FMath::Exp(-FMath::Max(0.0, FVector::Dist2D(U.Pos, LocalCenter) / LocalRefRadius - 1.0))) : 0.0;
+		U.Obs[2] = U.Neighbors.Num() ? Clamp01((Near - 120.0) / 360.0) : 0.5;
 		double Qs = 0; for (float q : U.LinkQ) Qs += q;
-		const double Deg = Clamp01(U.Neighbors.Num() / 6.0);
-		const double AvgQ = U.LinkQ.Num() ? Qs / U.LinkQ.Num() : 0;
-		int32 LocalNear = 0; for (int32 n : U.Neighbors) if (FVector::Dist(U.Pos, Uavs[n].Pos) < 35) LocalNear++;
-		U.Obs[1] = Clamp01(0.35 * Deg + 0.25 * AvgQ + 0.2 * (U.bLinkedToBase || U.Neighbors.Num() > 2 ? 1.0 : 0.5) + 0.2 * (1 - Clamp01(LocalNear / 2.0)));
-
-		const FGroup& G = Groups[U.Group];
-		int32 Rec = 0; for (double T : G.HeadChangeTimes) if (SimTime - T < 90) Rec++;
-		int32 Cn = U.Strategy == EStrategy::Cooperate, Tn = 1;
-		for (int32 n : U.Neighbors) { Tn++; Cn += Uavs[n].Strategy == EStrategy::Cooperate; }
-		int32 KN = 0, KC = 0;
-		for (int32 s = 0; s < Sites.Num(); ++s) if (U.KnownSites[s]) { KN += Sites[s].Demand; KC += Sites[s].Delivered + Sites[s].Inflight; }
-		U.Obs[2] = Clamp01(0.25 * FMath::Exp(-Rec / 2.5) + 0.2 * (G.TendersIssued ? (double)G.TendersFilled / G.TendersIssued : 1.0) + 0.3 * (KN ? Clamp01((double)KC / KN) : 1.0) + 0.25 * (double)Cn / Tn);
-
-		int32 Ex = (U.bInStorm || U.bAvoiding) ? 1 : 0, Tt = 1;
-		for (int32 n : U.Neighbors) { Tt++; Ex += (Uavs[n].bInStorm || Uavs[n].bAvoiding) ? 1 : 0; }
-		double MaxQ = 0; for (float q : U.LinkQ) MaxQ = FMath::Max(MaxQ, (double)q);
-		const double AJ = U.bInInterference ? Clamp01(MaxQ / 0.6) : 1.0;
-		int32 KD = 0; for (int32 s = 0; s < Sites.Num(); ++s) if (U.KnownSites[s]) KD += Sites[s].Delivered;
-		U.Obs[3] = Clamp01(0.4 * (1.0 - (double)Ex / Tt) + 0.3 * AJ + 0.3 * (KitsDemand ? (double)KD / KitsDemand : 0));
-		U.Obs[4] = Clamp01(Weights[0] * U.Obs[0] + Weights[1] * U.Obs[1] + Weights[2] * U.Obs[2] + Weights[3] * U.Obs[3]);
+		U.Obs[3] = Clamp01(0.5 * (U.Neighbors.Num() / 6.0) + 0.5 * (U.LinkQ.Num() ? Qs / U.LinkQ.Num() : 0.0));
+		int32 KnownDemand = 0, KnownDelivered = 0;
+		for (int32 s = 0; s < Sites.Num() && s < U.KnownSites.Num(); ++s)
+		{
+			if (!U.KnownSites[s]) continue;
+			KnownDemand += Sites[s].Demand;
+			KnownDelivered += Sites[s].Delivered;
+		}
+		U.Obs[4] = KnownDemand > 0 ? Clamp01((double)KnownDelivered / KnownDemand) : 0.0;
+		double LocalLogSci = 0.0;
+		for (int32 m = 0; m < 5; ++m) LocalLogSci += Weights[m] * FMath::Loge(FMath::Max((double)U.Obs[m], 1e-4));
+		U.Obs[5] = Clamp01(FMath::Exp(LocalLogSci));
 	}
 }
 
@@ -179,7 +151,7 @@ void ASwarmManager::Consensus()
 		Next[i] = U.Est;
 		if (!U.IsActive()) continue;
 		const double Eps = 1.0 / (U.Neighbors.Num() + 2.0);
-		for (int32 m = 0; m < 5; ++m)
+		for (int32 m = 0; m < 6; ++m)
 		{
 			double Acc = 0;
 			for (int32 k = 0; k < U.Neighbors.Num(); ++k)
@@ -192,27 +164,27 @@ void ASwarmManager::Consensus()
 		}
 	}
 	int32 N = 0; double Se = 0;
-	for (int32 m = 0; m < 5; ++m) { EstMean[m] = 0; EstMin[m] = 1; EstMax[m] = 0; }
+	for (int32 m = 0; m < 6; ++m) { EstMean[m] = 0; EstMin[m] = 1; EstMax[m] = 0; }
 	for (int32 i = 0; i < Uavs.Num(); ++i)
 	{
 		Uavs[i].Est = Next[i];
 		if (!Uavs[i].IsActive() || Uavs[i].State == EUavState::Assemble) continue;
 		N++;
-		for (int32 m = 0; m < 5; ++m)
+		for (int32 m = 0; m < 6; ++m)
 		{
 			EstMean[m] += Next[i][m];
 			EstMin[m] = FMath::Min(EstMin[m], Next[i][m]);
 			EstMax[m] = FMath::Max(EstMax[m], Next[i][m]);
 		}
-		Se += FMath::Square(Next[i][4] - Truth[4]);
+		Se += FMath::Square(Next[i][5] - Truth[5]);
 	}
 	if (N)
 	{
-		for (int32 m = 0; m < 5; ++m) EstMean[m] /= N;
+		for (int32 m = 0; m < 6; ++m) EstMean[m] /= N;
 		EstRmse = FMath::Sqrt(Se / N);
 	}
 	else
 	{
-		for (int32 m = 0; m < 5; ++m) { EstMean[m] = EstMin[m] = EstMax[m] = 0; }
+		for (int32 m = 0; m < 6; ++m) { EstMean[m] = EstMin[m] = EstMax[m] = 0; }
 	}
 }

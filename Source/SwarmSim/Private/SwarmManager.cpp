@@ -378,8 +378,8 @@ int32 ASwarmManager::AddHazard(EHazardType Type, const FVector& Pos, double Radi
 	H.Type = Type; H.Pos = Pos; H.Radius = Radius; H.Life = Life; H.Vel = Vel;
 	UMaterialInstanceDynamic* M = Type == EHazardType::Storm
 		? SwarmAssets::Holo(this, FLinearColor(0.35f, 0.6f, 0.9f), 0.05f, 0.6f, 0.08f)
-		: SwarmAssets::Holo(this, FLinearColor(0.65f, 0.15f, 1.f), 0.06f, 1.2f, 0.12f);
-	H.Mesh = SwarmAssets::AddPart(this, RootComponent, Type == EHazardType::Storm ? SwarmAssets::Cylinder() : SwarmAssets::Sphere(), M,
+		: SwarmAssets::Holo(this, FLinearColor(0.48f, 0.34f, 0.58f), 0.07f, 0.6f, 0.06f);
+	H.Mesh = SwarmAssets::AddPart(this, RootComponent, SwarmAssets::Cylinder(), M,
 		FVector::ZeroVector, FRotator::ZeroRotator, FVector(1), false);
 	H.Mesh->SetUsingAbsoluteLocation(true);
 	H.Mesh->SetUsingAbsoluteScale(true);
@@ -711,8 +711,21 @@ void ASwarmManager::ElectHeads()
 			for (int32 c : Cand) if (c != i) { const double D = FVector::Dist(U.Pos, Uavs[c].Pos); DSum += D; if (U.Neighbors.Contains(c)) Deg++; }
 			const double DegN = Cand.Num() > 1 ? (double)Deg / (Cand.Num() - 1) : 1.0;
 			const double AvgD = Cand.Num() > 1 ? DSum / (Cand.Num() - 1) : 0.0;
+			// Local topology proxy: combine usable degree with redundant links
+			// between neighbors, so leadership can move away from fragile cut points.
+			int32 NeighborEdges = 0, PossibleEdges = 0;
+			for (int32 a = 0; a < U.Neighbors.Num(); ++a)
+			{
+				for (int32 b = a + 1; b < U.Neighbors.Num(); ++b)
+				{
+					if (Uavs[U.Neighbors[a]].Neighbors.Contains(U.Neighbors[b])) NeighborEdges++;
+					PossibleEdges++;
+				}
+			}
+			const double Redundancy = PossibleEdges ? (double)NeighborEdges / PossibleEdges : 0.0;
+			const double LocalTopology = 0.65 * DegN + 0.35 * Redundancy;
 			const double RoleFit = U.Role == EUavRole::Support ? 0.08 : (U.Role == EUavRole::Delivery && U.Payload > 0 ? -0.12 : 0.0); // 载荷平台优先执行任务
-			return 0.25 * SpeedSim + 0.30 * DegN + 0.20 * FMath::Clamp(1.0 - AvgD / 1500.0, 0.0, 1.0) + 0.25 * U.Battery + RoleFit;
+			return 0.25 * SpeedSim + 0.15 * DegN + 0.15 * FMath::Clamp(1.0 - AvgD / 1500.0, 0.0, 1.0) + 0.20 * U.Battery + 0.25 * LocalTopology + RoleFit;
 		};
 		int32 Best = -1; double BestS = -1;
 		for (int32 c : Cand) { const double S = Score(c); if (S > BestS) { BestS = S; Best = c; } }
@@ -1478,11 +1491,11 @@ void ASwarmManager::UpdateHazards(double DtS)
 			}
 			else
 			{
-				const double Pulse = 1.0 + 0.03 * FMath::Sin(SimTime * 2.0);
-				H.Mesh->SetWorldLocation(FVector(H.Pos.X, H.Pos.Y, H.Pos.Z + 150) * 100.0);
-				H.Mesh->SetWorldScale3D(FVector(H.Radius * 2.0 * Pulse));
+				// Flat, muted footprint: no animated sphere or expanding wave effect.
+				H.Mesh->SetWorldLocation(FVector(H.Pos.X, H.Pos.Y, H.Pos.Z + 7.5) * 100.0);
+				H.Mesh->SetWorldScale3D(FVector(H.Radius * 2.0, H.Radius * 2.0, 14.0));
 			}
-			if (HazardMats.IsValidIndex(h)) HazardMats[h]->SetScalarParameterValue(TEXT("Opacity"), (H.Type == EHazardType::Storm ? 0.24f : 0.12f) * Fade);
+			if (HazardMats.IsValidIndex(h)) HazardMats[h]->SetScalarParameterValue(TEXT("Opacity"), (H.Type == EHazardType::Storm ? 0.24f : 0.15f) * Fade);
 		}
 		if (H.Age > H.Life)
 		{

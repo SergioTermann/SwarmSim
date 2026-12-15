@@ -14,7 +14,7 @@ SwarmSim UDP 接口示例（外部算法 / MATLAB / Python 模块接入）
   python3 swarm_client.py timescale 4             # 时间倍率
   python3 swarm_client.py pause 1|0
   python3 swarm_client.py select 12               # 选中无人机
-  python3 swarm_client.py weights 0.3 0.25 0.25 0.2   # 行为/结构/自组织/环境 权重
+  python3 swarm_client.py weights 0.2 0.2 0.2 0.2 0.2 # 运动/空间/安全/拓扑/任务 权重
   python3 swarm_client.py assign 20 3             # 外部策略（如 MARL）指派投放机 20 → 受困点索引 3（0 起）
   python3 swarm_client.py strategy 5 D            # 强制个体策略 C/D
   python3 swarm_client.py reset
@@ -30,7 +30,7 @@ STATE_PORT = 9870
 CMD_ADDR = ("127.0.0.1", 9871)
 ROLE = ["测绘", "投放", "中继", "辅助"]
 STATE = ["汇聚", "编队", "执行任务", "孤立", "避障", "组间迁移", "返航", "着陆充电", "应急降落"]
-METRIC = ["行为", "结构", "自组织", "环境", "综合"]
+METRIC = ["运动", "空间", "安全", "拓扑", "任务", "SCI"]
 
 
 def send(cmd):
@@ -58,7 +58,7 @@ def monitor():
             continue
         last = time.time()
         tr, es = st["truth"], st["est_mean"]
-        line = "  ".join("%s %.2f/%.2f" % (METRIC[i], tr[i], es[i]) for i in range(5))
+        line = "  ".join("%s %.2f/%.2f" % (METRIC[i], tr[i], es[i]) for i in range(6))
         counts = {}
         for u in st["uavs"]:
             counts[STATE[u["state"]]] = counts.get(STATE[u["state"]], 0) + 1

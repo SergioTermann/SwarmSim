@@ -167,10 +167,17 @@ void ASwarmManager::DrawOverlays()
 		}
 		else
 		{
-			for (int32 k = 0; k < 3; ++k)
+			// Clear fixed perimeter around the translucent interference footprint.
+			const FLinearColor Edge(0.55f, 0.34f, 0.65f);
+			GroundCircle(Hz.Pos, Hz.Radius, Edge, 2.6f, 64, 17, true);
+			for (int32 Side = 0; Side < 4; ++Side)
 			{
-				const double F = Frac(T * 0.3 + k / 3.0);
-				AirCircle(FVector(Hz.Pos.X, Hz.Pos.Y, Hz.Pos.Z + 150) * 100, Hz.Radius * F * 100, FLinearColor(0.7f, 0.2f, 1.f) * (float)(1.0 - F) * 1.5f, 1.5f, 64);
+				const double A = Side * PI * 0.5;
+				const FVector Rad(FMath::Cos(A), FMath::Sin(A), 0);
+				const FVector P0 = Hz.Pos + Rad * (Hz.Radius - 35);
+				const FVector P1 = Hz.Pos + Rad * (Hz.Radius + 90);
+				Line(FVector(P0.X, P0.Y, (GroundZ(P0.X, P0.Y) + 20) * 1.0) * 100,
+					FVector(P1.X, P1.Y, (GroundZ(P1.X, P1.Y) + 20) * 1.0) * 100, Edge * 1.25f, 2.8f);
 			}
 		}
 	}
@@ -235,6 +242,29 @@ void ASwarmManager::DrawOverlays()
 				Line(P0, P1, (bBase ? FLinearColor(1.f, 0.8f, 0.4f) : FLinearColor(0.6f, 0.95f, 1.f)) * 3.f, 1.8f);
 			}
 		}
+		// Draw links that interference/faults have removed as dashed warning paths.
+		// This makes the change in topology visible where a solid link disappeared.
+		TArray<int32> LostPerUav; LostPerUav.Init(0, Uavs.Num());
+		for (int32 i = 0; i < Uavs.Num(); ++i)
+		{
+			const FUavSim& A = Uavs[i];
+			if (!A.IsActive()) continue;
+			for (int32 j = i + 1; j < Uavs.Num(); ++j)
+			{
+				const FUavSim& B = Uavs[j];
+				if (!B.IsActive() || A.Neighbors.Contains(j) || (!A.bInInterference && !B.bInInterference && !A.bCommFault && !B.bCommFault)) continue;
+				const double NominalR = 0.5 * ((A.Role == EUavRole::Relay ? 2600.0 : 1500.0) + (B.Role == EUavRole::Relay ? 2600.0 : 1500.0));
+				if (FVector::Dist(A.Pos, B.Pos) >= NominalR || !LineOfSight(A.Pos, B.Pos)) continue;
+				if ((A.bInInterference || A.bCommFault) && LostPerUav[i] >= 3) continue;
+				if ((B.bInInterference || B.bCommFault) && LostPerUav[j] >= 3) continue;
+				LostPerUav[i]++; LostPerUav[j]++;
+				const FVector P0 = UavRenderPos(i), P1 = UavRenderPos(j);
+				const bool bRadioFault = A.bCommFault || B.bCommFault;
+				const FLinearColor C = bRadioFault ? FLinearColor(0.82f, 0.32f, 0.24f) : FLinearColor(0.68f, 0.38f, 0.78f);
+				for (int32 k = 0; k < 8; k += 2)
+					Line(FMath::Lerp(P0, P1, k / 8.0), FMath::Lerp(P0, P1, (k + 1) / 8.0), C * 1.25f, 2.1f);
+			}
+		}
 	}
 
 	// ---- 簇首 / 选中 / 任务连线 ----
@@ -261,10 +291,6 @@ void ASwarmManager::DrawOverlays()
 			const FVector Hp = UavRenderPos(Groups[U.Group].Head);
 			const int32 Seg = 30;
 			for (int32 k = 0; k < Seg; k += 2) Line(FMath::Lerp(P, Hp, k / (double)Seg), FMath::Lerp(P, Hp, (k + 1) / (double)Seg), FLinearColor(1.f, 0.85f, 0.2f) * 4.f, 2.2f);
-		}
-		if (U.State == EUavState::ForcedLanding)
-		{
-			GroundCircle(U.Pos, 40 + 20 * Frac(T), FLinearColor(1, 0.1f, 0.05f) * 3.f, 2.5f, 24, 3);
 		}
 		if (U.Role == EUavRole::Relay && U.Task == ETaskType::RelayHold)
 		{
@@ -362,14 +388,14 @@ void ASwarmManager::PumpUdp(float RealDt)
 	UdpTimer = 0;
 	FString J = FString::Printf(TEXT("{\"t\":%.2f,\"run\":%d,\"phase\":\"%s\",\"lambda2\":%.4f,\"giant\":%d,\"base_linked\":%d,\"kits\":[%d,%d],\"rmse\":%.4f,"),
 		SimTime, RunIndex, *PhaseText(), Lambda2, GiantSize, BaseLinked, KitsDelivered, KitsDemand, EstRmse);
-	auto Arr = [](const FCohesion& C) { return FString::Printf(TEXT("[%.4f,%.4f,%.4f,%.4f,%.4f]"), C[0], C[1], C[2], C[3], C[4]); };
+	auto Arr = [](const FCohesion& C) { return FString::Printf(TEXT("[%.4f,%.4f,%.4f,%.4f,%.4f,%.4f]"), C[0], C[1], C[2], C[3], C[4], C[5]); };
 	J += FString::Printf(TEXT("\"truth\":%s,\"est_mean\":%s,\"est_min\":%s,\"est_max\":%s,\"uavs\":["), *Arr(Truth), *Arr(EstMean), *Arr(EstMin), *Arr(EstMax));
 	for (int32 i = 0; i < Uavs.Num(); ++i)
 	{
 		const FUavSim& U = Uavs[i];
 		J += FString::Printf(TEXT("%s{\"id\":%d,\"name\":\"%s\",\"role\":%d,\"group\":%d,\"head\":%d,\"state\":%d,\"coop\":%d,\"pos\":[%.1f,%.1f,%.1f],\"hdg\":%.3f,\"v\":%.1f,\"bat\":%.3f,\"payload\":%d,\"nbr\":%d,\"est\":%.4f,\"fault\":%d}"),
 			i ? TEXT(",") : TEXT(""), U.Id, *U.Name, (int32)U.Role, U.Group, U.bHead ? 1 : 0, (int32)U.Shown(), U.Strategy == EStrategy::Cooperate ? 1 : 0,
-			U.Pos.X, U.Pos.Y, U.Pos.Z, U.Heading, U.Speed, U.Battery, U.Payload, U.Neighbors.Num(), U.Est[4], (U.bActuatorFault ? 1 : 0) | (U.bCommFault ? 2 : 0));
+			U.Pos.X, U.Pos.Y, U.Pos.Z, U.Heading, U.Speed, U.Battery, U.Payload, U.Neighbors.Num(), U.Est[5], (U.bActuatorFault ? 1 : 0) | (U.bCommFault ? 2 : 0));
 	}
 	J += TEXT("]}");
 	FTCHARToUTF8 Utf8(*J);
@@ -412,11 +438,14 @@ void ASwarmManager::HandleCommand(const FString& Json)
 	else if (Cmd == TEXT("weights"))
 	{
 		const TArray<TSharedPtr<FJsonValue>>* W;
-		if (O->TryGetArrayField(TEXT("w"), W) && W->Num() == 4)
+		if (O->TryGetArrayField(TEXT("w"), W) && (W->Num() == 4 || W->Num() == 5))
 		{
-			double S = 0; for (int32 k = 0; k < 4; ++k) S += (*W)[k]->AsNumber();
-			if (S > 0) for (int32 k = 0; k < 4; ++k) Weights[k] = (float)((*W)[k]->AsNumber() / S);
-			Log(ESwarmEventKind::Info, FString::Printf(TEXT("外部指令：群聚能力权重更新为 [%.2f %.2f %.2f %.2f]"), Weights[0], Weights[1], Weights[2], Weights[3]));
+			TArray<double> Requested;
+			if (W->Num() == 5) { for (const TSharedPtr<FJsonValue>& V : *W) Requested.Add(V->AsNumber()); }
+			else { const double Motion = (*W)[0]->AsNumber(), Topology = (*W)[1]->AsNumber(), Task = (*W)[2]->AsNumber(), Safety = (*W)[3]->AsNumber(); Requested = { Motion * 0.5, Motion * 0.5, Safety, Topology, Task }; }
+			double S = 0; for (double V : Requested) S += V;
+			if (S > 0) for (int32 k = 0; k < 5; ++k) Weights[k] = (float)(Requested[k] / S);
+			Log(ESwarmEventKind::Info, FString::Printf(TEXT("SCI 五维权重更新为 [%.2f %.2f %.2f %.2f %.2f]"), Weights[0], Weights[1], Weights[2], Weights[3], Weights[4]));
 		}
 	}
 	else if (Cmd == TEXT("assign"))

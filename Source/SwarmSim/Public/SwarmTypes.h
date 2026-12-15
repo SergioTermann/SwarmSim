@@ -60,10 +60,10 @@ struct FSwarmEventLog
 	bool bHasLocation = false;
 };
 
-/** 四维群聚能力（行为/结构/自组织/环境）+ 综合指标 */
+/** 五维 SCI（运动/空间/安全/拓扑/任务）+ 加权几何综合指数 */
 struct FCohesion
 {
-	float V[5] = { 0, 0, 0, 0, 0 }; // B S O E Total
+	float V[6] = { 0, 0, 0, 0, 0, 0 }; // 运动、空间、安全、拓扑、任务、SCI
 	float& operator[](int32 i) { return V[i]; }
 	float operator[](int32 i) const { return V[i]; }
 };
@@ -306,7 +306,7 @@ namespace SwarmText
 	}
 	inline const TCHAR* MetricName(int32 i)
 	{
-		static const TCHAR* N[] = { TEXT("行为效能"), TEXT("结构效能"), TEXT("自组织效能"), TEXT("环境效能"), TEXT("综合群聚能力") };
+		static const TCHAR* N[] = { TEXT("运动协同"), TEXT("空间聚集"), TEXT("碰撞安全"), TEXT("拓扑健康"), TEXT("任务推进"), TEXT("群聚综合指数") };
 		return N[FMath::Clamp(i, 0, 4)];
 	}
 }
