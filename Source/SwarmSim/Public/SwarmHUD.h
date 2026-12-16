@@ -45,7 +45,7 @@ private:
 	void DrawSwarmPanel(float X, float Y, float W);
 	void DrawCohesionPanel(float X, float Y, float W);
 	void DrawEventLog(float X, float Y, float W, float H);
-	void DrawMinimap(float X, float Y, float Size);
+	void DrawMinimap(float X, float Y, float W, float H);
 	void DrawSelected(float X, float Y, float W);
 	void DrawPip(float X, float Y, float W);
 	void DrawWorldLabels();

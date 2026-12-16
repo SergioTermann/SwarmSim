@@ -198,11 +198,14 @@ void ASwarmHUD::DrawHUD()
 		DrawIncidentStatus();
 		DrawScenarioForecast();
 		DrawSwarmPanel(14 * S, 70 * S, 372 * S);
-		DrawCohesionPanel(W - 14 * S - 430 * S, 70 * S, 430 * S);
-		const float Mm = 270 * S;
-		DrawMinimap(W - 14 * S - Mm, H - 14 * S - Mm, Mm);
-		// 事件日志：右下角，位于群聚能力面板与小地图之间
-		DrawEventLog(W - 14 * S - 430 * S, H - 14 * S - Mm - 24 * S - 12 * S - 200 * S, 430 * S, 200 * S);
+		// 右侧栏：群聚能力 / 事件日志 / 小地图 三个面板等宽、左右对齐、间距一致
+		const float Rw = 430 * S, Rx = W - 14 * S - Rw, Gap = 12 * S;
+		const float CohY = 70 * S, CohH = 478 * S;
+		const float MapH = 270 * S, MapY = H - 14 * S - MapH; // 地图绘图区（标题栏另占 24）
+		const float EvY = CohY + CohH + Gap, EvH = FMath::Max(MapY - 24 * S - Gap - EvY, 60 * S);
+		DrawCohesionPanel(Rx, CohY, Rw);
+		DrawEventLog(Rx, EvY, Rw, EvH);
+		DrawMinimap(Rx, MapY, Rw, MapH);
 		if (PC->InfoPanel == 1) DrawPip(14 * S, H - 14 * S - (320 * S * 9.f / 16.f + 26 * S), 320 * S);
 		DrawSelected(14 * S, 616 * S, 372 * S);
 		DrawFleetWidget();
@@ -314,7 +317,7 @@ void ASwarmHUD::DrawPilotBar()
 	const FUavSim& U = M->Uavs[Pi];
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
 	const float Bw = 620 * S, Bh = 104 * S;
-	const float Left = PC->bShowHud && PC->InfoPanel == 1 ? 346 * S : 14 * S, Right = PC->bShowHud ? W - 298 * S : W - 14 * S;
+	const float Left = PC->bShowHud && PC->InfoPanel == 1 ? 346 * S : 14 * S, Right = PC->bShowHud ? W - 456 * S : W - 14 * S;
 	const float X = Left + FMath::Max(0.f, (Right - Left - Bw) * 0.5f), Y = H - 44 * S - Bh;
 	Rect(X, Y, Bw, Bh, PanelBg);
 	Rect(X, Y, 4 * S, Bh, ControlColor(EControl::Manual));
@@ -563,7 +566,7 @@ void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 	float Ty = Y + 248 * S;
 	Text(TEXT("综合群聚能力"), X + 14 * S, Ty, 12, Ink, true);
 	Text(FString::Printf(TEXT("%.3f"), M->Truth[5]), X + 140 * S, Ty - 5 * S, 20, TruthC, true);
-	Text(FString::Printf(TEXT("分布式估计 %.3f  [%.2f, %.2f]   RMSE %.3f"), M->EstMean[5], M->EstMin[5], M->EstMax[5], M->EstRmse), X + 225 * S, Ty + 2 * S, 10, EstC);
+	Text(FString::Printf(TEXT("估计 %.3f [%.2f,%.2f]  RMSE %.3f"), M->EstMean[5], M->EstMin[5], M->EstMax[5], M->EstRmse), X + W - 14 * S, Ty + 2 * S, 10, EstC, false, 2); // 右对齐，不越出面板
 
 	// 时间序列
 	const float Gx = X + 40 * S, Gy = Y + 284 * S, Gw = W - 56 * S, Gh = 150 * S;
@@ -604,7 +607,7 @@ void ASwarmHUD::DrawEventLog(float X, float Y, float W, float H)
 {
 	Panel(X, Y, W, H, TEXT("事件与决策日志"));
 	float Cy = Y + 36 * S;
-	const int32 Show = 8;
+	const int32 Show = FMath::Max(1, (int32)((H - 40 * S) / (19.5f * S)));
 	for (int32 k = M->Events.Num() - 1, n = 0; k >= 0 && n < Show; --k, ++n)
 	{
 		const FSwarmEventLog& E = M->Events[k];
@@ -626,13 +629,14 @@ void ASwarmHUD::DrawEventLog(float X, float Y, float W, float H)
 	}
 }
 
-void ASwarmHUD::DrawMinimap(float X, float Y, float Sz)
+void ASwarmHUD::DrawMinimap(float X, float Y, float Mw, float Mh)
 {
-	Panel(X, Y - 24 * S, Sz, Sz + 24 * S, TEXT("空间分布与通信拓扑"));
-	Rect(X + 4 * S, Y + 4 * S, Sz - 8 * S, Sz - 8 * S, FLinearColor(0.93f, 0.95f, 0.92f, 1.f));
+	Panel(X, Y - 24 * S, Mw, Mh + 24 * S, TEXT("空间分布与通信拓扑"));
+	const float Sz = FMath::Min(Mw, Mh); // 比例尺按较短边，场地居中
+	Rect(X + 4 * S, Y + 4 * S, Mw - 8 * S, Mh - 8 * S, FLinearColor(0.93f, 0.95f, 0.92f, 1.f));
 	const double Range = 6500;
-	auto Map = [&](const FVector& Pm) { return FVector2D(X + Sz * 0.5f + (float)(Pm.Y / Range) * Sz * 0.48f, Y + Sz * 0.5f - (float)(Pm.X / Range) * Sz * 0.48f); };
-	auto In = [&](const FVector2D& P) { return P.X > X + 4 * S && P.X < X + Sz - 4 * S && P.Y > Y + 4 * S && P.Y < Y + Sz - 4 * S; };
+	auto Map = [&](const FVector& Pm) { return FVector2D(X + Mw * 0.5f + (float)(Pm.Y / Range) * Sz * 0.48f, Y + Mh * 0.5f - (float)(Pm.X / Range) * Sz * 0.48f); };
+	auto In = [&](const FVector2D& P) { return P.X > X + 4 * S && P.X < X + Mw - 4 * S && P.Y > Y + 4 * S && P.Y < Y + Mh - 4 * S; };
 	// 场地网格（5 m）与防护网边界
 	const double Nh = ASwarmTerrain::NetHalf;
 	for (double T = -Nh; T <= Nh + 1; T += 2500)
@@ -689,7 +693,7 @@ void ASwarmHUD::DrawMinimap(float X, float Y, float Sz)
 	const FVector Fw = Cam->GetActorForwardVector();
 	const FVector2D Cd = Map(CL + FVector(Fw.X, Fw.Y, 0).GetSafeNormal() * 500);
 	if (In(Cp)) { Ln(Cp.X, Cp.Y, Cd.X, Cd.Y, Ink, 1.5f * S); Rect(Cp.X - 2 * S, Cp.Y - 2 * S, 4 * S, 4 * S, Ink); }
-	Text(TEXT("N↑"), X + Sz - 10 * S, Y + 6 * S, 10, Dim, false, 2);
+	Text(TEXT("N↑"), X + Mw - 10 * S, Y + 6 * S, 10, Dim, false, 2);
 }
 
 void ASwarmHUD::DrawSelected(float X, float Y, float W)
