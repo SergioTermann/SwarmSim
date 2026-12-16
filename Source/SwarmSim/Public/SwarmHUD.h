@@ -41,6 +41,7 @@ private:
 
 	void DrawTopBar();
 	void DrawIncidentStatus();
+	void DrawScenarioForecast();
 	void DrawSwarmPanel(float X, float Y, float W);
 	void DrawCohesionPanel(float X, float Y, float W);
 	void DrawEventLog(float X, float Y, float W, float H);

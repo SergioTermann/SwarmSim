@@ -68,6 +68,15 @@ struct FCohesion
 	float operator[](int32 i) const { return V[i]; }
 };
 
+/** Near-term outcomes under distinct disturbance-response branches. */
+struct FScenarioForecast
+{
+	FString Name;
+	float Probability = 0.f;
+	float PredictedSci = 0.f;
+	float PredictedTask = 0.f;
+};
+
 struct FUavSim
 {
 	int32 Id = 0;

@@ -197,6 +197,7 @@ void ASwarmHUD::DrawHUD()
 		DrawTopBar();
 		DrawCameraBar();
 		DrawIncidentStatus();
+		DrawScenarioForecast();
 		DrawSwarmPanel(14 * S, 70 * S, 372 * S);
 		DrawCohesionPanel(W - 14 * S - 430 * S, 70 * S, 430 * S);
 		DrawEventLog(14 * S, H - 14 * S - 200 * S, 740 * S, 200 * S);
@@ -421,6 +422,30 @@ void ASwarmHUD::DrawIncidentStatus()
 			}
 		}
 		Text(FString::Printf(TEXT("通信链路中断 %d 条   ·   紫色区域为干扰范围"), LostLinks), X + 15 * S, Y0 + 27 * S, 10.5f, FLinearColor(0.93f, 0.90f, 0.95f));
+	}
+}
+
+void ASwarmHUD::DrawScenarioForecast()
+{
+	if (M->ForecastBranches.Num() < 3) return;
+	const float W = Canvas->ClipX, PanelW = 490 * S, PanelH = 126 * S;
+	const float X = (W - PanelW) * 0.5f, Y = 158 * S;
+	Rect(X, Y, PanelW, PanelH, FLinearColor(0.975f, 0.98f, 0.99f, 0.93f));
+	Frame(X, Y, PanelW, PanelH, FLinearColor(0.12f, 0.25f, 0.38f, 0.45f), 1.f);
+	Text(TEXT("不完备态势 · 20 s 多分支趋势"), X + 12 * S, Y + 7 * S, 11.5f, Ink, true);
+	Text(FString::Printf(TEXT("地面站信息覆盖 %.0f%%  ·  机间认知分歧 %.0f%%"),
+		M->InformationCoverage * 100.f, M->InformationDisagreement * 100.f), X + PanelW - 12 * S, Y + 8 * S, 10.f,
+		M->InformationCoverage < 0.55f ? FLinearColor(0.78f, 0.34f, 0.08f) : Dim, false, 2);
+	Ln(X + 10 * S, Y + 27 * S, X + PanelW - 10 * S, Y + 27 * S, Rule, 1.f);
+	const FLinearColor Colors[3] = { FLinearColor(0.12f, 0.47f, 0.71f), FLinearColor(0.17f, 0.60f, 0.34f), FLinearColor(0.78f, 0.28f, 0.20f) };
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const FScenarioForecast& B = M->ForecastBranches[i];
+		const float RowY = Y + (35 + i * 28) * S;
+		Rect(X + 12 * S, RowY + 3 * S, 5 * S, 13 * S, Colors[i]);
+		Text(FString::Printf(TEXT("%s  %.0f%%"), *B.Name, B.Probability * 100.f), X + 24 * S, RowY, 10.5f, Ink, i == 2);
+		Bar(X + 190 * S, RowY + 6 * S, 94 * S, 7 * S, B.Probability, Colors[i]);
+		Text(FString::Printf(TEXT("SCI %.2f  ·  任务趋势 %.0f%%"), B.PredictedSci, B.PredictedTask * 100.f), X + PanelW - 12 * S, RowY, 10.f, Colors[i], false, 2);
 	}
 }
 
@@ -939,7 +964,7 @@ void ASwarmHUD::DrawToasts()
 	}
 	if (!PC->bShowHelp && PC->bShowHud)
 	{
-		const FString Hint = TEXT("H 帮助  ·  O 实验设置  ·  M 手动驾驶  ·  1-8 视角  ·  Tab 切换无人机  ·  右键拖动旋转  ·  Z/X/C/V/B 注入事件");
+		const FString Hint = TEXT("H 帮助  ·  O 实验设置  ·  M 手动驾驶  ·  1-8 视角  ·  Tab 切换无人机  ·  Z/X/C/V/B 注入事件  ·  Shift+N 复合故障");
 		const FVector2D Hs = Measure(Hint, 10.5f, false);
 		Rect((W - Hs.X) * 0.5f - 12 * S, H - 32 * S, Hs.X + 24 * S, 22 * S, FLinearColor(PanelBg.R, PanelBg.G, PanelBg.B, 0.8f));
 		Text(Hint, W * 0.5f, H - 30 * S, 10.5f, Dim, false, 1);
@@ -960,7 +985,7 @@ void ASwarmHUD::DrawHelp()
 	const TCHAR* Right[] = {
 		TEXT("仿真与事件"),
 		TEXT("空格 暂停/继续    ↑/+ 加速    ↓/- 减速"), TEXT("R 重置场景（自动循环演示）"),
-		TEXT("Z 气流扰动    X 通信干扰    C 执行器故障"), TEXT("V 通信故障    B 新增任务点    N 随机事件"),
+		TEXT("Z 气流扰动    X 通信干扰    C 执行器故障"), TEXT("V 通信故障    B 隐藏坐标新任务    N 随机事件    Shift+N 复合故障"),
 		TEXT(""), TEXT("显示"),
 		TEXT("L 通信拓扑    J 数据包流动    T 航迹"), TEXT("K 标签    F 相机视场    U 全局真值/集群视角"),
 		TEXT("Y 切换照明    I 画质档位    0 受力矢量"), TEXT("P 右侧面板：动力学 / 画中画 / 关"), TEXT("F1 隐藏界面    H 关闭帮助    Esc 退出"),

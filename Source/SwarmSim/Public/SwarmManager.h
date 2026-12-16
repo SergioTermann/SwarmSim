@@ -41,7 +41,7 @@ public:
 	void ResetScenario();
 
 	// ---- 交互 ----
-	enum class EInject : uint8 { Storm, Interference, ActuatorFault, CommFault, NewSite, Random };
+	enum class EInject : uint8 { Storm, Interference, ActuatorFault, CommFault, NewSite, Random, CompoundFault };
 	void InjectEvent(EInject Kind, const FVector* AtMeters = nullptr);
 	void SelectNext(int32 Dir);
 	void SelectGroupNext();
@@ -87,6 +87,9 @@ public:
 	TArray<FCohesion> TruthHist, EstHist, EstMinHist, EstMaxHist;
 	TArray<float> CoopHist;
 	float Weights[5] = { 0.20f, 0.20f, 0.20f, 0.20f, 0.20f };
+	TArray<FScenarioForecast> ForecastBranches;
+	float InformationCoverage = 0.f;
+	float InformationDisagreement = 0.f;
 	double Lambda2 = 0;
 	int32 GiantSize = 0;
 	int32 BaseLinked = 0;
@@ -145,7 +148,7 @@ private:
 	static constexpr double Dt = 1.0 / 60.0;
 
 	double TCommNext = 0, TGossipNext = 0, TElectNext = 0, TAllocNext = 0, TAuctionNext = 0, TGameNext = 0,
-		TMetricNext = 0, TConsensusNext = 0, TLambdaNext = 0, THistNext = 0, TEventNext = 0, TSlotNext = 0;
+		TMetricNext = 0, TConsensusNext = 0, TLambdaNext = 0, THistNext = 0, TEventNext = 0, TSlotNext = 0, TForecastNext = 0;
 	double LastLaunch = 0;
 	TArray<uint8> BaseKnownSites;
 	TArray<uint8> BaseKnownHazards;
@@ -165,6 +168,7 @@ private:
 	void Consensus();
 	void ComputeLambda2();
 	void ScheduleEvents();
+	void UpdateForecastBranches();
 	void DecideState(FUavSim& U);
 	void QuadStep(FUavSim& U);
 	void FlyAuto(FUavSim& U, const FVector& P0);

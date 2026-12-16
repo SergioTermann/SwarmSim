@@ -265,7 +265,11 @@ void ASwarmPlayerController::EvIntf() { if (Manager) Manager->InjectEvent(ASwarm
 void ASwarmPlayerController::EvFault() { if (Manager) Manager->InjectEvent(ASwarmManager::EInject::ActuatorFault); }
 void ASwarmPlayerController::EvComm() { if (Manager) Manager->InjectEvent(ASwarmManager::EInject::CommFault); }
 void ASwarmPlayerController::EvSite() { if (Manager) Manager->InjectEvent(ASwarmManager::EInject::NewSite); }
-void ASwarmPlayerController::EvRandom() { if (Manager) Manager->InjectEvent(ASwarmManager::EInject::Random); }
+void ASwarmPlayerController::EvRandom()
+{
+	if (Manager) Manager->InjectEvent(IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift)
+		? ASwarmManager::EInject::CompoundFault : ASwarmManager::EInject::Random);
+}
 void ASwarmPlayerController::ResetSim() { if (Manager) { Manager->ResetScenario(); Say(TEXT("场景重置")); } }
 void ASwarmPlayerController::CycleQuality()
 {

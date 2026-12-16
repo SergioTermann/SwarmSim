@@ -220,6 +220,11 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		O->SetBoolField(TEXT("arrived"), U.Control == EControl::Auto ? true : U.bArrived);
 		O->SetStringField(TEXT("strategy"), U.Strategy == EStrategy::Cooperate ? TEXT("cooperate") : TEXT("defect"));
 		O->SetNumberField(TEXT("neighbors"), U.Neighbors.Num());
+		int32 KnownTaskCount = 0, KnownHazardCount = 0;
+		for (uint8 K : U.KnownSites) KnownTaskCount += K != 0;
+		for (uint8 K : U.KnownHazards) KnownHazardCount += K != 0;
+		O->SetNumberField(TEXT("known_task_hypotheses"), KnownTaskCount);
+		O->SetNumberField(TEXT("known_hazard_hypotheses"), KnownHazardCount);
 		O->SetNumberField(TEXT("estimated_capability"), U.Est[5]);
 		O->SetBoolField(TEXT("actuator_fault"), U.bActuatorFault);
 		O->SetBoolField(TEXT("comm_fault"), U.bCommFault);
@@ -395,6 +400,19 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		O->SetNumberField(TEXT("tasks_total"), KitsDemand);
 		O->SetNumberField(TEXT("migrations"), Migrations);
 		O->SetNumberField(TEXT("head_changes"), HeadChangesTotal);
+		O->SetNumberField(TEXT("information_coverage"), InformationCoverage);
+		O->SetNumberField(TEXT("information_disagreement"), InformationDisagreement);
+		TArray<FVal> Branches;
+		for (const FScenarioForecast& B : ForecastBranches)
+		{
+			FObj Branch = MakeShared<FJsonObject>();
+			Branch->SetStringField(TEXT("name"), B.Name);
+			Branch->SetNumberField(TEXT("probability"), B.Probability);
+			Branch->SetNumberField(TEXT("predicted_sci"), B.PredictedSci);
+			Branch->SetNumberField(TEXT("predicted_task_progress"), B.PredictedTask);
+			Branches.Add(MakeShared<FJsonValueObject>(Branch));
+		}
+		O->SetArrayField(TEXT("forecast_branches"), Branches);
 		O->SetBoolField(TEXT("complete"), bMissionComplete);
 		return OkObj(O);
 	}
@@ -405,14 +423,18 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		for (int32 s = 0; s < Sites.Num(); ++s)
 		{
 			const FSite& St = Sites[s];
+			const bool bKnownToStation = BaseKnownSites.IsValidIndex(s) && BaseKnownSites[s];
 			FObj O = MakeShared<FJsonObject>();
 			O->SetNumberField(TEXT("task"), s);
-			O->SetField(TEXT("position"), Vec(ToLab(St.Pos)));
-			O->SetBoolField(TEXT("active"), St.bActive);
-			O->SetNumberField(TEXT("demand"), St.Demand);
-			O->SetNumberField(TEXT("done"), St.Delivered);
-			O->SetNumberField(TEXT("in_progress"), St.Inflight);
-			O->SetBoolField(TEXT("known"), St.bAnyKnown);
+			O->SetBoolField(TEXT("active"), bKnownToStation);
+			O->SetBoolField(TEXT("known"), bKnownToStation);
+			if (bKnownToStation)
+			{
+				O->SetField(TEXT("position"), Vec(ToLab(St.Pos)));
+				O->SetNumberField(TEXT("demand"), St.Demand);
+				O->SetNumberField(TEXT("done"), St.Delivered);
+				O->SetNumberField(TEXT("in_progress"), St.Inflight);
+			}
 			A.Add(MakeShared<FJsonValueObject>(O));
 		}
 		return Ok(MakeShared<FJsonValueArray>(A));
@@ -428,7 +450,8 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		else if (Ty == TEXT("comm_fault")) K = EInject::CommFault;
 		else if (Ty == TEXT("new_task")) K = EInject::NewSite;
 		else if (Ty == TEXT("random")) K = EInject::Random;
-		else return Fail(TEXT("type must be airflow / interference / actuator_fault / comm_fault / new_task / random"));
+		else if (Ty == TEXT("compound_fault")) K = EInject::CompoundFault;
+		else return Fail(TEXT("type must be airflow / interference / actuator_fault / comm_fault / new_task / random / compound_fault"));
 		double X, Y;
 		if (P->TryGetNumberField(TEXT("x"), X) && P->TryGetNumberField(TEXT("y"), Y))
 		{

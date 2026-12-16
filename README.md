@@ -4,6 +4,8 @@
 
 平台以**室内飞行实验室**为场景：2–48 架小型四旋翼（默认 6 架，可在界面或 API 中设置）在动捕实验场内完成**抽象任务点**的搜索、上报、分配与执行，不绑定具体应用。场景保留了有限合作与群聚能力估计所需的全部要素：异构分工、通信受限、环境扰动、局部故障、时变任务和不完备信息。界面采用浅色论文插图风格，截图可直接用于报告和论文。
 
+**核心挑战场景**：无人机只掌握局部任务信息，有损通信导致认知分歧；HUD 持续对比态势延续、局部重构恢复与故障级联三条趋势；执行器、通信、气流与隐藏新任务可同时突发。理论映射、观测量与复现实验见[不完备信息与分支故障场景](docs/scenario-challenges.md)。
+
 ![全局俯视：子群任务区、通信拓扑、任务点与气流扰动区](docs/images/topdown.jpg)
 
 **演示视频**（2 分 32 秒，中文字幕已嵌入画面）：12 架无人机起飞编队、感知搜索、执行器故障与簇首改选、通信干扰、气流扰动、群聚能力估计、Python API 接管。点击图片观看，或[下载视频](docs/video/swarmsim_demo.mp4)；字幕文本见 [subtitles_zh.srt](docs/video/subtitles_zh.srt)。
@@ -98,7 +100,7 @@ c.enable_api_control(d, False)         # 交还集群自主控制
 | `set_wind` | `x`,`y`,`z` | 设置全场环境风（m/s，实验室坐标） |
 | `get_metrics` | — | 五维 SCI 真值与分布式估计（运动 / 空间 / 安全 / 拓扑 / 任务）、综合指数、RMSE、λ₂ |
 | `get_tasks` | — | 任务点位置、需求、完成数、是否已被集群发现 |
-| `inject_event` | `type`, `x`,`y` | `airflow` / `interference` / `actuator_fault` / `comm_fault` / `new_task` / `random` |
+| `inject_event` | `type`, `x`,`y` | `airflow` / `interference` / `actuator_fault` / `comm_fault` / `new_task` / `random` / `compound_fault` |
 | `set_time_scale` / `pause` | `value` | 时间倍率（实验室时间，0.0625–4）/ 暂停 |
 | `set_camera` / `select` | `mode` / `drone` | 切换视角（1–8）、选中无人机 |
 | `save_screenshot` | `path`, `ui` | 保存当前画面，相对路径以工程目录为基准 |
@@ -323,7 +325,7 @@ python3 Tools/swarm_client.py assign 20 3         # 外部策略指派
   - 任务区边界
 - `U` 键在"全局真值"与"集群视角"之间切换，可以直观对比信息不完备的程度。
 - 其他按键：`Y` 照明预设、`I` 画质档位、`F1` 隐藏界面（纯视景录屏）、`H` 帮助。
-- 事件注入：`Z` 气流扰动、`X` 通信干扰、`C` 执行器故障、`V` 通信故障、`B` 新增任务点、`N` 随机事件。
+- 事件注入：`Z` 气流扰动、`X` 通信干扰、`C` 执行器故障、`V` 通信故障、`B` 隐藏坐标新任务、`N` 随机事件、`Shift+N` 复合突发故障。
 - 仿真控制：空格暂停，↑/↓ 调整时间倍率，`R` 重置。
 
 ## 9. 工程结构

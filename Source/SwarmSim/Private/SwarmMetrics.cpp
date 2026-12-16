@@ -188,3 +188,69 @@ void ASwarmManager::Consensus()
 		for (int32 m = 0; m < 6; ++m) { EstMean[m] = EstMin[m] = EstMax[m] = 0; }
 	}
 }
+
+void ASwarmManager::UpdateForecastBranches()
+{
+	int32 ActiveSites = 0, ReportedSites = 0;
+	for (int32 s = 0; s < Sites.Num(); ++s)
+	{
+		if (!Sites[s].bActive) continue;
+		ActiveSites++;
+		if (BaseKnownSites.IsValidIndex(s) && BaseKnownSites[s]) ReportedSites++;
+	}
+	InformationCoverage = ActiveSites ? (float)ReportedSites / ActiveSites : 1.f;
+
+	// Disagreement is the mean Bernoulli variance of each aircraft's local site map.
+	float Variance = 0.f; int32 ComparedSites = 0;
+	for (int32 s = 0; s < Sites.Num(); ++s)
+	{
+		if (!Sites[s].bActive) continue;
+		int32 Observers = 0, Knows = 0;
+		for (const FUavSim& U : Uavs) if (U.IsActive() && U.State != EUavState::Assemble)
+		{
+			Observers++;
+			if (U.KnownSites.IsValidIndex(s) && U.KnownSites[s]) Knows++;
+		}
+		if (!Observers) continue;
+		const float P = (float)Knows / Observers;
+		Variance += 4.f * P * (1.f - P);
+		ComparedSites++;
+	}
+	InformationDisagreement = ComparedSites ? Variance / ComparedSites : 0.f;
+
+	int32 Active = 0, Actuator = 0, Comm = 0;
+	for (const FUavSim& U : Uavs) if (U.IsActive()) { Active++; Actuator += U.bActuatorFault; Comm += U.bCommFault; }
+	const float Lost = Active ? 1.f - FMath::Clamp((float)BaseLinked / Active, 0.f, 1.f) : 1.f;
+	const float Stress = FMath::Clamp(0.48f * (Active ? (float)Actuator / Active : 0.f) + 0.32f * (Active ? (float)Comm / Active : 0.f) + 0.20f * Lost, 0.f, 1.f);
+	float Slope = 0.f;
+	if (TruthHist.Num() >= 5)
+	{
+		const int32 N = TruthHist.Num();
+		Slope = (TruthHist[N - 1][5] - TruthHist[N - 5][5]) / 4.f;
+	}
+	const float Sci = Truth[5];
+	const float Task = Truth[4];
+	const float Uncertainty = FMath::Clamp(0.55f * (1.f - InformationCoverage) + 0.45f * InformationDisagreement, 0.f, 1.f);
+
+	ForecastBranches.Reset();
+	FScenarioForecast& Continue = ForecastBranches.AddDefaulted_GetRef();
+	Continue.Name = TEXT("态势延续");
+	Continue.Probability = 0.56f - 0.38f * Stress;
+	Continue.PredictedSci = FMath::Clamp(Sci + Slope * 15.f - 0.025f * Uncertainty, 0.f, 1.f);
+	Continue.PredictedTask = FMath::Clamp(Task + 0.06f * InformationCoverage * (1.f - Stress), 0.f, 1.f);
+
+	FScenarioForecast& Recover = ForecastBranches.AddDefaulted_GetRef();
+	Recover.Name = TEXT("局部重构恢复");
+	Recover.Probability = 0.25f + 0.36f * Stress;
+	Recover.PredictedSci = FMath::Clamp(Sci + FMath::Max(0.f, Slope) * 8.f + 0.12f * Stress + 0.04f * (1.f - InformationCoverage), 0.f, 1.f);
+	Recover.PredictedTask = FMath::Clamp(Task + 0.12f * (0.35f + 0.65f * InformationCoverage), 0.f, 1.f);
+
+	FScenarioForecast& Cascade = ForecastBranches.AddDefaulted_GetRef();
+	Cascade.Name = TEXT("故障级联 / 任务迟滞");
+	Cascade.Probability = 0.19f + 0.02f * Stress;
+	Cascade.PredictedSci = FMath::Clamp(Sci + FMath::Min(0.f, Slope) * 10.f - 0.20f * Stress - 0.08f * Uncertainty, 0.f, 1.f);
+	Cascade.PredictedTask = FMath::Clamp(Task + 0.025f * InformationCoverage - 0.10f * Stress - 0.08f * Uncertainty, 0.f, 1.f);
+
+	float Psum = 0.f; for (const FScenarioForecast& Branch : ForecastBranches) Psum += Branch.Probability;
+	if (Psum > 0.f) for (FScenarioForecast& Branch : ForecastBranches) Branch.Probability /= Psum;
+}

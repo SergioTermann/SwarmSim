@@ -150,8 +150,9 @@ void ASwarmManager::ResetScenario()
 	TruthHist.Reset(); EstHist.Reset(); EstMinHist.Reset(); EstMaxHist.Reset(); CoopHist.Reset();
 	Uavs.Reset(); Groups.Reset(); IntelPoints.Reset(); KMeansHistory.Reset();
 	SimTime = 0; Accum = 0; bMissionComplete = false; KitsDelivered = 0; SitesReported = 0; Migrations = 0; HeadChangesTotal = 0;
-	TCommNext = TGossipNext = TElectNext = TAllocNext = TAuctionNext = TGameNext = TMetricNext = TConsensusNext = TLambdaNext = THistNext = TSlotNext = 0;
-	TEventNext = Rng.FRandRange(35, 50);
+	TCommNext = TGossipNext = TElectNext = TAllocNext = TAuctionNext = TGameNext = TMetricNext = TConsensusNext = TLambdaNext = THistNext = TSlotNext = TForecastNext = 0;
+	TEventNext = Rng.FRandRange(22, 32);
+	ForecastBranches.Reset(); InformationCoverage = InformationDisagreement = 0.f;
 	LastEventTime = -100;
 
 	// --- 机队规模（界面 / API 可设置）：子群数与机型配比随规模自动确定 ---
@@ -205,12 +206,7 @@ void ASwarmManager::ResetScenario()
 	}
 	for (int32 k = 0; k < Sites.Num(); ++k)
 	{
-		double Best = 1e18;
-		for (int32 g = 0; g < NumGroups; ++g)
-		{
-			const double D = Dist2D(Sites[k].Pos, Groups[g].AreaCenter);
-			if (D < Best) { Best = D; Sites[k].AreaGroup = g; }
-		}
+		Sites[k].AreaGroup = -1; // 由首次本地发现者决定，不读取真实位置预分组
 	}
 
 	// --- 无人机 ---
@@ -458,7 +454,8 @@ void ASwarmManager::Step()
 		if (TruthHist.Num() > MaxN) { TruthHist.RemoveAt(0); EstHist.RemoveAt(0); EstMinHist.RemoveAt(0); EstMaxHist.RemoveAt(0); CoopHist.RemoveAt(0); }
 		THistNext = SimTime + 1.0;
 	}
-	if (SimTime >= TEventNext && !bMissionComplete) { ScheduleEvents(); TEventNext = SimTime + Rng.FRandRange(24, 42); }
+	if (SimTime >= TEventNext && !bMissionComplete) { ScheduleEvents(); TEventNext = SimTime + Rng.FRandRange(22, 36); }
+	if (SimTime >= TForecastNext) { UpdateForecastBranches(); TForecastNext = SimTime + 1.0; }
 
 	// 群组出发 / 到达判定
 	for (int32 g = 0; g < Groups.Num(); ++g)
@@ -1419,8 +1416,8 @@ void ASwarmManager::Detect(FUavSim& U)
 			U.KnownSites[s] = 1;
 			if (!S.bAnyKnown)
 			{
-				S.bAnyKnown = true; S.DiscoverTime = SimTime;
-				Log(ESwarmEventKind::Task, FString::Printf(TEXT("%s 发现任务点 #%d（需执行 %d 次），信息经网络回传"), *U.Name, s + 1, S.Demand), &S.Pos);
+				S.bAnyKnown = true; S.DiscoverTime = SimTime; S.AreaGroup = U.Group;
+				Log(ESwarmEventKind::Task, FString::Printf(TEXT("%s 本地发现任务点 #%d；位置先由%s掌握，等待链路回传"), *U.Name, s + 1, *Groups[U.Group].Name));
 			}
 		}
 	}
@@ -1534,6 +1531,8 @@ void ASwarmManager::CheckMissionEnd()
 void ASwarmManager::ScheduleEvents()
 {
 	TArray<EInject> Pool = { EInject::Storm, EInject::Interference, EInject::ActuatorFault, EInject::CommFault };
+	// Burst failures create a genuine compound incident instead of isolated, scripted hazards.
+	if (Rng.FRand() < 0.24f) Pool.Add(EInject::CompoundFault);
 	for (const FSite& S : Sites) if (!S.bActive) { Pool.Add(EInject::NewSite); Pool.Add(EInject::NewSite); break; }
 	InjectEvent(Pool[Rng.RandRange(0, Pool.Num() - 1)]);
 }
@@ -1591,10 +1590,41 @@ void ASwarmManager::InjectEvent(EInject Kind, const FVector* At)
 		if (!C.Num()) { Log(ESwarmEventKind::Info, TEXT("无可新增的任务点")); break; }
 		const int32 s = C[Rng.RandRange(0, C.Num() - 1)];
 		FSite& S = Sites[s];
-		S.bActive = true; S.bReported = true; S.bAnyKnown = true; S.DiscoverTime = SimTime;
+		S.bActive = true; S.bReported = false; S.bAnyKnown = false; S.DiscoverTime = -1; S.AreaGroup = -1;
 		KitsDemand += S.Demand;
-		BaseKnownSites[s] = 1; SitesReported++;
-		Log(ESwarmEventKind::Task, FString::Printf(TEXT("时变任务：新增时变任务点 #%d（需执行 %d 次），由地面站经中继网络下发"), s + 1, S.Demand), &S.Pos);
+		BaseKnownSites[s] = 0;
+		Log(ESwarmEventKind::Task, FString::Printf(TEXT("突发任务线索 #%d：位置与需求尚未确认，等待无人机本地搜索"), s + 1));
+		break;
+	}
+	case EInject::CompoundFault:
+	{
+		const int32 Head = G.Head >= 0 && Uavs.IsValidIndex(G.Head) && Uavs[G.Head].IsActive() ? G.Head : PickUav();
+		if (Head < 0) break;
+		FUavSim& H = Uavs[Head];
+		H.bActuatorFault = true; H.Rho = Rng.FRandRange(0.38, 0.62); H.Bias = Rng.FRandRange(-0.035, 0.035);
+		if (!Uavs.IsValidIndex(Selected) || Uavs[Selected].Control == EControl::Auto) Selected = Head;
+
+		int32 Relay = -1;
+		for (const FUavSim& Candidate : Uavs)
+			if (Candidate.Id != Head && Candidate.IsActive() && Candidate.Group == H.Group && Candidate.Role == EUavRole::Relay) { Relay = Candidate.Id; break; }
+		if (Relay < 0) for (const FUavSim& Candidate : Uavs)
+			if (Candidate.Id != Head && Candidate.IsActive() && Candidate.Group == H.Group) { Relay = Candidate.Id; break; }
+		if (Relay >= 0) Uavs[Relay].bCommFault = true;
+
+		const FVector Risk = (BasePosM() + G.AreaCenter) * 0.5;
+		const FVector Flow = Flat(G.AreaCenter - Risk).GetSafeNormal() * 3.5;
+		AddHazard(EHazardType::Interference, Risk, 700, 95, FVector::ZeroVector);
+		AddHazard(EHazardType::Storm, G.AreaCenter, 420, 80, Flow);
+		Log(ESwarmEventKind::Fault, FString::Printf(TEXT("突发复合故障：%s 执行器退化%s通信链路受损；同时出现未知任务线索，启动换首与跨群重构"),
+			*H.Name, Relay >= 0 ? *FString::Printf(TEXT("、%s 中继"), *UavName(Relay)) : TEXT("")), &H.Pos);
+		TArray<int32> Hidden; for (int32 s = 0; s < Sites.Num(); ++s) if (!Sites[s].bActive) Hidden.Add(s);
+		if (Hidden.Num())
+		{
+			const int32 s = Hidden[Rng.RandRange(0, Hidden.Num() - 1)]; FSite& Site = Sites[s];
+			Site.bActive = true; Site.bReported = false; Site.bAnyKnown = false; Site.DiscoverTime = -1; Site.AreaGroup = -1;
+			KitsDemand += Site.Demand; if (BaseKnownSites.IsValidIndex(s)) BaseKnownSites[s] = 0;
+			Log(ESwarmEventKind::Task, FString::Printf(TEXT("多分支态势：任务点 #%d 可能为新增需求；其坐标未进入地面站态势图"), s + 1));
+		}
 		break;
 	}
 	default: break;

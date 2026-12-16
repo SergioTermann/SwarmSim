@@ -126,7 +126,11 @@ class SwarmClient:
         return self.call("save_screenshot", path=path, ui=ui)
 
     def inject_event(self, type: str, x: Optional[float] = None, y: Optional[float] = None) -> bool:
-        """type: airflow / interference / actuator_fault / comm_fault / new_task / random"""
+        """type: airflow / interference / actuator_fault / comm_fault / new_task / random / compound_fault.
+
+        new_task adds hidden demand without broadcasting its location; compound_fault couples
+        leader actuator degradation, a local communication failure, hazards, and a hidden task.
+        """
         p: Dict[str, Any] = {"type": type}
         if x is not None and y is not None:
             p.update(x=x, y=y)
