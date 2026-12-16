@@ -34,7 +34,7 @@ public:
 
 	bool bShowHud = true;
 	bool bShowHelp = false;
-	int32 InfoPanel = 0; // 右侧信息面板：0 飞行器动力学 / 1 画中画 / 2 关闭（P 键循环）
+	int32 InfoPanel = 0; // 画中画：0 关闭 / 1 机载相机（P 键切换）
 	FString Toast;
 	double ToastTime = -100;
 	double RealTime = 0;

@@ -48,7 +48,6 @@ private:
 	void DrawMinimap(float X, float Y, float Size);
 	void DrawSelected(float X, float Y, float W);
 	void DrawPip(float X, float Y, float W);
-	void DrawDynamics(float X, float Y, float W);
 	void DrawWorldLabels();
 	void DrawCameraBar();
 	void DrawPodOverlay();

@@ -253,9 +253,8 @@ void ASwarmPlayerController::ToggleHelp() { bShowHelp = !bShowHelp; }
 void ASwarmPlayerController::ToggleHud() { bShowHud = !bShowHud; }
 void ASwarmPlayerController::TogglePip()
 {
-	InfoPanel = (InfoPanel + 1) % 3;
-	static const TCHAR* N[] = { TEXT("信息面板：飞行器动力学"), TEXT("信息面板：机载相机画中画"), TEXT("信息面板：关闭") };
-	Say(N[InfoPanel]);
+	InfoPanel = (InfoPanel + 1) % 2;
+	Say(InfoPanel == 1 ? TEXT("画中画：机载相机") : TEXT("画中画：关闭"));
 }
 void ASwarmPlayerController::ToggleForces() { if (Manager) { Manager->bShowForces = !Manager->bShowForces; Say(Manager->bShowForces ? TEXT("显示受力矢量（推力 / 风 / 阻力 / 下洗）") : TEXT("隐藏受力矢量")); } }
 void ASwarmPlayerController::ToggleClouds() { if (Env) { Env->ToggleClouds(); Say(TEXT("切换体积云")); } }

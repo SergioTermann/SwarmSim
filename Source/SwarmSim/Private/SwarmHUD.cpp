@@ -58,7 +58,6 @@ namespace
 		default: return TEXT("信息");
 		}
 	}
-	FString Trunc(const FString& S, int32 N) { return S.Len() > N ? S.Left(N - 1) + TEXT("…") : S; }
 
 	double BannerReal = -100;
 	double LastEvtSeen = -100;
@@ -200,11 +199,11 @@ void ASwarmHUD::DrawHUD()
 		DrawScenarioForecast();
 		DrawSwarmPanel(14 * S, 70 * S, 372 * S);
 		DrawCohesionPanel(W - 14 * S - 430 * S, 70 * S, 430 * S);
-		DrawEventLog(14 * S, H - 14 * S - 200 * S, 740 * S, 200 * S);
 		const float Mm = 270 * S;
 		DrawMinimap(W - 14 * S - Mm, H - 14 * S - Mm, Mm);
-		if (PC->InfoPanel == 1) DrawPip(W - 14 * S - 360 * S, H - 14 * S - Mm - 12 * S - 226 * S, 360 * S);
-		else if (PC->InfoPanel == 0) DrawDynamics(W - 14 * S - 360 * S, H - 14 * S - Mm - 12 * S - 228 * S, 360 * S);
+		// 事件日志：右下角，位于群聚能力面板与小地图之间
+		DrawEventLog(W - 14 * S - 430 * S, H - 14 * S - Mm - 24 * S - 12 * S - 200 * S, 430 * S, 200 * S);
+		if (PC->InfoPanel == 1) DrawPip(14 * S, H - 14 * S - (320 * S * 9.f / 16.f + 26 * S), 320 * S);
 		DrawSelected(14 * S, 616 * S, 372 * S);
 		DrawFleetWidget();
 	}
@@ -315,7 +314,7 @@ void ASwarmHUD::DrawPilotBar()
 	const FUavSim& U = M->Uavs[Pi];
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
 	const float Bw = 620 * S, Bh = 104 * S;
-	const float Left = PC->bShowHud ? 768 * S : 14 * S, Right = PC->bShowHud ? W - 298 * S : W - 14 * S;
+	const float Left = PC->bShowHud && PC->InfoPanel == 1 ? 346 * S : 14 * S, Right = PC->bShowHud ? W - 298 * S : W - 14 * S;
 	const float X = Left + FMath::Max(0.f, (Right - Left - Bw) * 0.5f), Y = H - 44 * S - Bh;
 	Rect(X, Y, Bw, Bh, PanelBg);
 	Rect(X, Y, 4 * S, Bh, ControlColor(EControl::Manual));
@@ -614,7 +613,15 @@ void ASwarmHUD::DrawEventLog(float X, float Y, float W, float H)
 		Text(FString::Printf(TEXT("%s"), *Clock(SwarmLab::Time(E.Time))), X + 14 * S, Cy, 10.5f, Dim * FLinearColor(Ink.R, Ink.G, Ink.B, A));
 		Rect(X + 62 * S, Cy + 2 * S, 34 * S, 15 * S, FLinearColor(Kc.R, Kc.G, Kc.B, 0.22f));
 		Text(KindTag(E.Kind), X + 79 * S, Cy + 1 * S, 9.5f, Kc, true, 1);
-		Text(Trunc(E.Text, 52), X + 104 * S, Cy, 11, FLinearColor(Ink.R, Ink.G, Ink.B, A));
+		// 按面板宽度截断文本
+		const float Avail = X + W - 14 * S - (X + 104 * S);
+		FString Line = E.Text;
+		if (Measure(Line, 11).X > Avail)
+		{
+			while (Line.Len() > 1 && Measure(Line + TEXT("…"), 11).X > Avail) Line.LeftChopInline(1);
+			Line += TEXT("…");
+		}
+		Text(Line, X + 104 * S, Cy, 11, FLinearColor(Ink.R, Ink.G, Ink.B, A));
 		Cy += 19.5f * S;
 	}
 }
@@ -726,63 +733,6 @@ void ASwarmHUD::DrawSelected(float X, float Y, float W)
 	else if (U.bCommFault) F = TEXT("通信故障：发射功率降低 · 半径缩至 35%");
 	Text(FString::Printf(TEXT("健康：%s"), *F), X + 14 * S, Cy, 11, (U.bActuatorFault || U.bCommFault) ? FLinearColor(0.9f, 0.2f, 0.08f) : Ink); Cy += 19 * S;
 	Text(FString::Printf(TEXT("本机 SCI 估计 %.3f（真值 %.3f，误差 %+.3f）"), U.Est[5], M->Truth[5], U.Est[5] - M->Truth[5]), X + 14 * S, Cy, 10.5f, EstC);
-}
-
-void ASwarmHUD::DrawDynamics(float X, float Y, float W)
-{
-	if (!M->Uavs.IsValidIndex(M->Selected)) return;
-	const FUavSim& U = M->Uavs[M->Selected];
-	const FQuadBody& B = U.Body;
-	const FQuadParams& P = U.Phys;
-	const float H = 228 * S;
-	Panel(X, Y, W, H, FString::Printf(TEXT("飞行器动力学 · %s"), *U.Name));
-	Text(FString::Printf(TEXT("%.0f g · %s"), P.Mass * 1000, B.bOnGround ? TEXT("着地") : TEXT("飞行中")), X + W - 14 * S, Y + 9 * S, 10.5f, Dim, false, 2);
-	if (!B.bInit) return;
-
-	// 俯视图（机头朝上）：电机圆圈颜色 = 油门，数字 = 千转/分
-	const float Cx = X + 72 * S, Cy = Y + 104 * S, Sc = 0.55f * S * 1000.f; // 1 m → 550 px
-	auto Scr = [&](const FVector2D& Mb) { return FVector2D(Cx - Mb.Y * Sc, Cy - Mb.X * Sc); }; // 机体 x 前 → 屏幕上，y 左 → 屏幕左
-	for (int32 k = 0; k < 4; ++k) { const FVector2D A = Scr(SwarmQuad::MotorPos(P, k)); Ln(Cx, Cy, A.X, A.Y, FLinearColor(0.3f, 0.32f, 0.35f), 3.f * S); }
-	Rect(Cx - 9 * S, Cy - 12 * S, 18 * S, 24 * S, FLinearColor(0.25f, 0.27f, 0.3f));
-	Tri(FVector2D(Cx, Cy - 22 * S), FVector2D(Cx - 6 * S, Cy - 13 * S), FVector2D(Cx + 6 * S, Cy - 13 * S), Accent);
-	for (int32 k = 0; k < 4; ++k)
-	{
-		const FVector2D A = Scr(SwarmQuad::MotorPos(P, k));
-		const double Wm = P.WMax * B.Eta[k];
-		const float Fr = (float)FMath::Clamp(B.Om[k] / FMath::Max(Wm, 1.0), 0.0, 1.0);
-		const FLinearColor C = FMath::Lerp(FLinearColor(0.2f, 0.6f, 0.95f), FLinearColor(0.9f, 0.25f, 0.15f), FMath::Clamp((Fr - 0.4f) / 0.55f, 0.f, 1.f));
-		const float R = 17 * S;
-		for (int32 a = 0; a < 20; ++a)
-		{
-			const float A0 = a / 20.f * 2 * PI, A1 = (a + 1) / 20.f * 2 * PI;
-			Tri(A, A + FVector2D(FMath::Cos(A0), FMath::Sin(A0)) * R, A + FVector2D(FMath::Cos(A1), FMath::Sin(A1)) * R, FLinearColor(C.R, C.G, C.B, 0.25f + 0.6f * Fr));
-		}
-		if (B.Eta[k] < 0.99) { Frame(A.X - R, A.Y - R, 2 * R, 2 * R, FLinearColor(0.85f, 0.2f, 0.1f), 2.f); }
-		Text(FString::Printf(TEXT("%.1fk"), B.Om[k] * 60.0 / (2 * PI) / 1000.0), A.X, A.Y - 7 * S, 9.5f, Ink, true, 1, false);
-		Text(SwarmQuad::MotorSpin(k) > 0 ? TEXT("↺") : TEXT("↻"), A.X, A.Y + 22 * S * (A.Y > Cy ? 1.f : -1.4f), 9, Dim, false, 1, false);
-	}
-	Text(TEXT("转速（千转/分）"), Cx, Y + H - 22 * S, 9.5f, Dim, false, 1);
-
-	// 数值
-	const FVector E = SwarmQuad::Euler(B.Q);
-	const double Twr = P.MaxThrust() * FMath::Square(FMath::Clamp(B.Voltage / P.VFull, 0.5, 1.0)) / (P.Mass * 9.81);
-	const float Tx = X + 150 * S;
-	float Ty = Y + 38 * S;
-	auto Row = [&](const FString& K, const FString& V, const FLinearColor& C)
-	{
-		Text(K, Tx, Ty, 10.5f, Dim); Text(V, X + W - 14 * S, Ty, 10.5f, C, false, 2); Ty += 20 * S;
-	};
-	Row(TEXT("滚转/俯仰"), FString::Printf(TEXT("%+.1f° / %+.1f°"), FMath::RadiansToDegrees(E.X), -FMath::RadiansToDegrees(E.Y)), Ink);
-	Row(TEXT("推力"), FString::Printf(TEXT("%.2f N · 推重比 %.1f"), B.ThrustTotal, Twr), B.bSaturated ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
-	Row(TEXT("空速/风速"), FString::Printf(TEXT("%.2f / %.2f m/s"), B.AirVel.Size(), B.Wind.Size()), Ink);
-	Row(TEXT("气动阻力"), FString::Printf(TEXT("%.3f N"), B.Drag.Size()), Ink);
-	Row(TEXT("地面效应"), FString::Printf(TEXT("×%.3f"), B.GroundEffect), B.GroundEffect > 1.01 ? Accent : Ink);
-	Row(TEXT("下洗"), M->Uavs.IsValidIndex(B.DownwashFrom) ? FString::Printf(TEXT("%.2f m/s ← %s ×%.2f"), B.DownwashW, *M->Uavs[B.DownwashFrom].Name, B.DownwashFactor) : FString(TEXT("无")),
-		M->Uavs.IsValidIndex(B.DownwashFrom) ? FLinearColor(0.55f, 0.25f, 0.75f) : Ink);
-	Row(TEXT("电池"), FString::Printf(TEXT("%.2f V · %.1f A · %.0f W"), B.Voltage, B.Current, B.Power), U.Battery < 0.25 ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
-	if (U.Control == EControl::Auto) Row(TEXT("速度跟踪"), FString::Printf(TEXT("误差 %.1f cm/s%s"), B.VelErr * 100.0, B.bSaturated ? TEXT(" · 饱和") : TEXT("")), B.bSaturated ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
-	else Row(TEXT("位置误差"), FString::Printf(TEXT("%.1f cm%s"), B.TrackErr * 100.0, B.bSaturated ? TEXT(" · 饱和") : TEXT("")), B.bSaturated ? FLinearColor(0.85f, 0.2f, 0.1f) : Ink);
-	if (U.bActuatorFault) Text(FString::Printf(TEXT("电机 %d 效能 %.0f%%（执行器故障）"), U.Id % 4 + 1, B.Eta[U.Id % 4] * 100), Tx, Ty, 10, FLinearColor(0.85f, 0.45f, 0.f));
 }
 
 void ASwarmHUD::DrawPip(float X, float Y, float W)
@@ -988,7 +938,7 @@ void ASwarmHUD::DrawHelp()
 		TEXT("Z 气流扰动    X 通信干扰    C 执行器故障"), TEXT("V 通信故障    B 隐藏坐标新任务    N 随机事件    Shift+N 复合故障"),
 		TEXT(""), TEXT("显示"),
 		TEXT("L 通信拓扑    J 数据包流动    T 航迹"), TEXT("K 标签    F 相机视场    U 全局真值/集群视角"),
-		TEXT("Y 切换照明    I 画质档位    0 受力矢量"), TEXT("P 右侧面板：动力学 / 画中画 / 关"), TEXT("F1 隐藏界面    H 关闭帮助    Esc 退出"),
+		TEXT("Y 切换照明    I 画质档位    0 受力矢量"), TEXT("P 画中画 开/关"), TEXT("F1 隐藏界面    H 关闭帮助    Esc 退出"),
 		TEXT(""), TEXT("实验设置"), TEXT("O 设置机队规模（2–48 架）"), TEXT("Backspace 收回选中无人机的 API 控制") };
 	float Cy = Y + 44 * S;
 	for (const TCHAR* L : Left) { const FString Ls(L); const bool bH = Cy == Y + 44 * S || Ls == TEXT("交互飞行"); Text(L, X + 24 * S, Cy, bH ? 13.f : 11.5f, bH ? Accent : Ink, bH); Cy += 26 * S; }
