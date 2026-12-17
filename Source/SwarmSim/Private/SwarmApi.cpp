@@ -474,6 +474,15 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		EstBank.CommScale = FMath::Clamp((float)GetNum(P, TEXT("value"), 1), 0.f, 1.f); // 只作用于估计器数据包
 		return Ok(Num(EstBank.CommScale));
 	}
+	if (M == TEXT("set_loss_model"))
+	{
+		// model：0 独立 Bernoulli；1 Gilbert–Elliott 突发丢包（g2b / b2g：每轮转移概率，bad：坏状态送达倍率）
+		EstBank.LossModel = FMath::Clamp((int32)GetNum(P, TEXT("model"), 0), 0, 1);
+		EstBank.GeG2B = FMath::Clamp((float)GetNum(P, TEXT("g2b"), 0.02), 0.f, 1.f);
+		EstBank.GeB2G = FMath::Clamp((float)GetNum(P, TEXT("b2g"), 0.1), 0.f, 1.f);
+		EstBank.GeBad = FMath::Clamp((float)GetNum(P, TEXT("bad"), 0.1), 0.f, 1.f);
+		return Ok(Num(EstBank.LossModel));
+	}
 	if (M == TEXT("est_log"))
 	{
 		if (GetBool(P, TEXT("stop"), false)) { EstBank.StopLog(); return OkTrue(); }

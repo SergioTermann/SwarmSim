@@ -39,3 +39,13 @@
 2. 当前使用的 IEEEtran.bst 不会在参考文献表中打印 `doi` 字段，所以 PDF 的外观没有变化。DOI 保留在 bib 中供追溯；IEEE 在排版阶段会自行加注 DOI。
 3. Crossref 按题名检索 RFC 2328 时误命中了 RFC 1583/1247。用 DOI 10.17487/RFC2328 反查确认为 "OSPF Version 2"（J. Moy, 1998 年 4 月），原条目正确。
 4. 修改前的 bib 已备份到 /tmp/citecheck/refs.bib.bak。
+
+## 补充核对（2026-12-17，按“只交换汇总量”重新定位后新增的 5 条）
+
+| 键 | 文献 | 核对来源 | 结果 | 引用处 |
+|---|---|---|---|---|
+| beal2015aggregate | Beal, Pianini, Viroli, "Aggregate Programming for the Internet of Things," *Computer* 48(9):22–30, 2015 | Crossref DOI 10.1109/MC.2015.261 | ✅ 作者/卷期/页码一致 | 引言：只交换汇总量的中间件背景 |
+| mo2017privacy | Mo, Murray, "Privacy Preserving Average Consensus," *IEEE TAC* 62(2):753–765, 2017 | Crossref DOI 10.1109/TAC.2016.2564339 | ✅ | 引言与未来工作：隐私保护一致性 |
+| gilbert1960capacity | Gilbert, "Capacity of a Burst-Noise Channel," *Bell Syst. Tech. J.* 39(5):1253–1265, 1960 | Crossref DOI 10.1002/j.1538-7305.1960.tb03959.x | ✅ | 实验设置：Gilbert–Elliott 突发丢包模型 |
+| holm1979simple | Holm, "A Simple Sequentially Rejective Multiple Test Procedure," *Scand. J. Statist.* 6(2):65–70, 1979 | OpenAlex W2121044470（Crossref 无 DOI，JSTOR 收录） | ✅ 卷/页一致；期号 2 按 JSTOR 惯例 | 统计方法：Holm 多重比较校正 |
+| gneiting2007strictly | Gneiting, Raftery, "Strictly Proper Scoring Rules, Prediction, and Estimation," *JASA* 102(477):359–378, 2007 | Crossref DOI 10.1198/016214506000001437 | ✅ | 指标：区间分数（interval score） |

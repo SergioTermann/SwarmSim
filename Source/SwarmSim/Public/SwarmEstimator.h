@@ -17,6 +17,7 @@ struct FEstNodeOut
 	float Hi[6] = { 0, 0, 0, 0, 0, 0 };
 	float Feat[6] = { 0, 0, 0, 0, 0, 0 };
 	float Dbg[4] = { 0, 0, 0, 0 }; // 调试：λ2 估计、UAV 分量规模、名册在役数、巨分量占比估计
+	float Bytes = 0;               // 本轮该机广播的估计载荷字节数（按字段量化规则计算，见 docs/results/review_experiments.md）
 };
 
 /** 每轮按方法汇总（参与统计的个体：在役且非汇聚状态，与真值口径一致） */
@@ -24,6 +25,7 @@ struct FEstSummary
 {
 	int32 N = 0;
 	float Mae[6] = {}, Bias[6] = {}, MaxE[6] = {}, Cover[6] = {}, Width[6] = {};
+	float Bytes = 0, MaxBytes = 0; // 在役无人机每轮广播载荷的平均 / 最大字节数
 };
 
 /** 本地原语：可加通道的原始量 */
@@ -70,6 +72,9 @@ struct FEstContext
 	TArray<int32> CueCount; TArray<double> CueT; // 任务线索数（地面站发布，经网络传播；位置与需求未知）
 	TArray<FEstRecord> Table;             // N*N 邻居表（i*N+j）
 	TArray<double> L2Link, L2LinkNoTtl;   // 链路状态层：各机由重建拓扑计算的 λ2（记录时效 10 s / 不过期）
+	TArray<int32> TaskBytes;              // N+1：任务层载荷字节（已知任务点 × 3 + 线索数 4）
+	TArray<int32> RowBytes;               // N+1：共享链路状态层中该节点已知的全部邻接行字节数
+	int32 Diam = 0, NComp = 0;            // 在役 UAV 通信图：最大连通分量的跳数直径、连通分量个数
 	FCohesion Truth;
 	float Weights[5] = { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f };
 	FVector BaseMast = FVector::ZeroVector;
@@ -83,6 +88,8 @@ struct FLinkRow
 	TArray<int32> Nbr;
 	TArray<float> W;
 };
+
+struct FLinkState;
 
 /** 保形校准参数：log σ_m = θ_m0 + Σ_k θ_mk f_k，区间半宽 = q_m σ_m */
 struct FEstCalib
@@ -121,6 +128,8 @@ public:
 	FCohesion Truth;
 	double T = 0;
 	float CommScale = 1.f;   // 估计器数据包送达概率整体缩放（场景 E2）
+	int32 LossModel = 0;     // 0：逐链路独立 Bernoulli；1：Gilbert–Elliott 突发丢包（每条有向链路一个两状态马尔可夫链）
+	float GeG2B = 0.02f, GeB2G = 0.1f, GeBad = 0.1f; // 每轮 好→坏 / 坏→好 转移概率；坏状态送达概率倍率
 	int32 Rounds = 0;
 	FEstCalib Calib;
 	FString LogDir;
@@ -131,7 +140,8 @@ private:
 	TArray<uint8> PrevFault;
 	TArray<TArray<int32>> PrevNb;
 	TArray<double> PrevD;
-	TArray<TSharedPtr<const FLinkRow>> Rows; // (N+1)*N 链路状态表
+	TSharedPtr<FLinkState> Link;             // 共享链路状态层（不限字节）
+	TMap<int64, uint8> GeState;              // Gilbert–Elliott：有向链路 (i,j) 是否处于坏状态
 	IFileHandle* SumFile = nullptr;
 	IFileHandle* NodeFile = nullptr;
 	double LastEventTime = -1e9;

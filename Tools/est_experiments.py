@@ -20,6 +20,7 @@
 import argparse
 import csv
 import glob
+import gzip
 import json
 import math
 import os
@@ -39,7 +40,21 @@ SCENARIOS = {
     "E4": [("E4", 1.0, [(200.0, "comm_fault")])],
     "E5": [("E5", 1.0, [(200.0, "storm")])],
     "E6": [("E6", 1.0, [(200.0, "compound_fault")])],
+    # Gilbert–Elliott 突发丢包（第 4 项：丢包模型 1）
+    "E1g": [("E1g", 1.0, [], 1)],
+    "E6g": [("E6g", 1.0, [(200.0, "compound_fault")], 1)],
 }
+
+
+def opn(path):
+    """读 CSV：优先原文件，其次 .gz"""
+    if os.path.exists(path):
+        return open(path, newline="")
+    return gzip.open(path + ".gz", "rt", newline="")
+
+
+def exists(path):
+    return os.path.exists(path) or os.path.exists(path + ".gz")
 
 
 def parse_range(s):
@@ -66,13 +81,16 @@ def cmd_run(a):
     jobs = [(c, n, seed) for c in conds for n in parse_range(a.n) for seed in parse_range(a.seeds)]
     print(f"{len(jobs)} episodes -> {out}")
     with SwarmClient(timeout=60) as s:
-        for i, ((tag, comm, events), n, seed) in enumerate(jobs):
+        for i, (cnd, n, seed) in enumerate(jobs):
+            tag, comm, events = cnd[:3]
+            loss = cnd[3] if len(cnd) > 3 else 0
             name = f"{tag}_n{n}_s{seed}"
             if not a.force and os.path.exists(os.path.join(out, name + "_meta.json")):
                 continue
             t0 = time.time()
             s.call("reset", n=n, seed=seed)
             s.call("set_comm_scale", value=comm)
+            s.call("set_loss_model", model=loss)
             if calib:
                 s.call("set_calibration", theta=calib["theta"], q=calib["q"])
             s.call("est_log", dir=out, tag=name)
@@ -89,8 +107,15 @@ def cmd_run(a):
                 time.sleep(0.02)
             s.call("est_log", stop=True)
             s.set_time_scale(1)
-            meta = dict(tag=name, cond=tag, n=n, seed=seed, comm=comm, dur=a.dur, events=fired,
+            meta = dict(tag=name, cond=tag, n=n, seed=seed, comm=comm, loss=loss, dur=a.dur, events=fired,
                         calibrated=bool(calib), wall_s=round(time.time() - t0, 1))
+            if a.gzip:
+                for suf in ("_summary.csv", "_nodes.csv"):
+                    fp = os.path.join(out, name + suf)
+                    if os.path.exists(fp):
+                        with open(fp, "rb") as fi, gzip.open(fp + ".gz", "wb", compresslevel=3) as fo:
+                            fo.write(fi.read())
+                        os.remove(fp)
             json.dump(meta, open(os.path.join(out, name + "_meta.json"), "w"), indent=1)
             print(f"[{i + 1}/{len(jobs)}] {name}  {meta['wall_s']} s")
 
@@ -103,7 +128,7 @@ def load_runs(d):
     for mp in sorted(glob.glob(os.path.join(d, "*_meta.json"))):
         meta = json.load(open(mp))
         sp = mp.replace("_meta.json", "_summary.csv")
-        if os.path.exists(sp):
+        if exists(sp):
             meta["summary"] = sp
             meta["nodes"] = mp.replace("_meta.json", "_nodes.csv")
             runs.append(meta)
@@ -113,7 +138,7 @@ def load_runs(d):
 def run_metrics(meta, t0, eps):
     """单回合：每方法的逐分量平均误差与事件响应"""
     by = defaultdict(list)
-    for r in csv.DictReader(open(meta["summary"])):
+    for r in csv.DictReader(opn(meta["summary"])):
         if t0 <= float(r["t"]) <= meta["dur"] and int(r["n"]) > 0:
             by[r["method"]].append(r)
     ev = [e["t"] for e in meta.get("events", [])]
@@ -127,6 +152,11 @@ def run_metrics(meta, t0, eps):
             row[f"maxe_{COMP[k]}"] = f(f"maxe{k}")
             row[f"cover_{COMP[k]}"] = f(f"cover{k}")
             row[f"width_{COMP[k]}"] = f(f"width{k}")
+        if "bytes" in rs[0] and rs[0]["bytes"] not in (None, ""):
+            row["bytes"] = f("bytes")
+            row["maxbytes"] = max(float(r["maxbytes"]) for r in rs)
+            row["diam"] = f("diam")
+            row["ncomp"] = f("ncomp")
         # 事件响应：事件后 30 s 内 SCI 平均误差积分；恢复时间（误差回到 eps 内并保持 5 s）
         if ev:
             ints, recs = [], []
@@ -224,11 +254,11 @@ def load_nodes(runs, seeds, t0, sizes=None, stride=1):
 
     X, E, R, P = [], [], [], []
     for meta in runs:
-        if meta["seed"] not in seeds or not os.path.exists(meta["nodes"]):
+        if meta["seed"] not in seeds or not exists(meta["nodes"]):
             continue
         if sizes and meta["n"] not in sizes:
             continue
-        with open(meta["nodes"]) as fh:
+        with opn(meta["nodes"]) as fh:
             for r in csv.DictReader(fh):
                 t = float(r["t"])
                 if t < t0 or t > meta["dur"] or int(round(t * 2)) % stride:
@@ -368,11 +398,11 @@ def cmd_plots(a):
     if ev:
         meta = ev[0]
         by = defaultdict(list)
-        for r in csv.DictReader(open(meta["summary"])):
+        for r in csv.DictReader(opn(meta["summary"])):
             if int(r["n"]) > 0:
                 by[r["method"]].append(r)
         nd = defaultdict(list)
-        for r in csv.DictReader(open(meta["nodes"])):
+        for r in csv.DictReader(opn(meta["nodes"])):
             nd[float(r["t"])].append(r)
         fig, axes = plt.subplots(2, 3, figsize=(11, 5.5), sharex=True)
         for k, ax in enumerate(axes.flat):
@@ -430,6 +460,7 @@ def main():
     r.add_argument("--seeds", default="1-3")
     r.add_argument("--dur", type=float, default=600)
     r.add_argument("--time-scale", type=float, default=32)
+    r.add_argument("--gzip", action="store_true", help="每回合结束后压缩 CSV 日志")
     r.add_argument("--calib", default="")
     r.add_argument("--out", default="exp/runs")
     r.add_argument("--force", action="store_true")

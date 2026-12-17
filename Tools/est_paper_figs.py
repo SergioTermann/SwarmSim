@@ -8,6 +8,8 @@
     python3 Tools/est_paper_figs.py summary <aggregate.csv> <out.pdf>
   覆盖率校准图（校准集分位数 → 测试集经验覆盖率）：
     python3 Tools/est_paper_figs.py reliability <runs_dir> <calibration.json> <out.pdf>
+  消息字节-误差图（E1：字节随规模增长；N=12 / N=48 的字节-误差前沿）：
+    python3 Tools/est_paper_figs.py pareto <aggregate.csv> <out.pdf>
 """
 import csv
 import json
@@ -21,6 +23,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from est_experiments import opn  # noqa: E402  读 .csv 或 .csv.gz
+
 COMP = ["Motion", "Space", "Safety", "Topology", "Task", "SCI"]
 
 # ---- Nature 风格：无衬线 7 pt、粗体小写分图标号、去掉上/右轴线、细线、单栏 89 mm / 双栏 183 mm ----
@@ -29,8 +34,9 @@ W1, W2 = 89 * MM, 182 * MM          # 单栏 / 双栏宽度（双栏取 IEEE \te
 INK, INK2 = "#191919", "#666666"
 # 方法 → 颜色固定绑定（分类色按固定顺序分配，已用 validate_palette.js 校验相邻对）
 COLOR = {"AMDE": "#257de0", "Legacy": "#f47230", "Flooding": "#00b894",
-         "FODAC": "#f2a600", "PushSum": "#ee7fac", "Central": "#008a17"}
-MARK = {"AMDE": "o", "Legacy": "s", "Flooding": "D", "FODAC": "^", "PushSum": "v", "Central": "P"}
+         "FODAC": "#f2a600", "PushSum": "#ee7fac", "Central": "#008a17", "AMDE-PI": "#7a4fd6"}
+MARK = {"AMDE": "o", "Legacy": "s", "Flooding": "D", "FODAC": "^", "PushSum": "v", "Central": "P", "AMDE-PI": "h"}
+LABEL = {}
 
 
 def nature_style():
@@ -63,11 +69,11 @@ def timeseries(d, calp, tag, out):
     th, q = np.array(cal["theta"]), np.array(cal["q"])
     meta = json.load(open(os.path.join(d, tag + "_meta.json")))
     by = defaultdict(list)
-    for r in csv.DictReader(open(os.path.join(d, tag + "_summary.csv"))):
+    for r in csv.DictReader(opn(os.path.join(d, tag + "_summary.csv"))):
         if int(r["n"]) > 0 and float(r["t"]) <= meta["dur"]:
             by[r["method"]].append(r)
     nd = defaultdict(list)
-    for r in csv.DictReader(open(os.path.join(d, tag + "_nodes.csv"))):
+    for r in csv.DictReader(opn(os.path.join(d, tag + "_nodes.csv"))):
         if float(r["t"]) <= meta["dur"]:
             nd[float(r["t"])].append(r)
     ts = sorted(nd)
@@ -92,7 +98,7 @@ def timeseries(d, calp, tag, out):
         for m in order:
             rs = by[m]
             ax.plot([float(r["t"]) for r in rs], [float(r[f"truth{k}"]) + float(r[f"bias{k}"]) for r in rs],
-                    color=COLOR[m], lw=1.0 if m == "AMDE" else 0.7, label=m)
+                    color=COLOR[m], lw=1.0 if m == "AMDE" else 0.7, label=LABEL.get(m, m))
         for e in meta["events"]:
             ax.axvline(e["t"], color=INK2, ls=(0, (3, 2)), lw=0.5)
         ax.set_title(COMP[k], loc="left", x=0.0, fontweight="normal")
@@ -128,7 +134,7 @@ def summary(aggp, out):
     cs = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1]
     for m in meths:
         kw = dict(color=COLOR[m], marker=MARK[m], ms=3.2, lw=1.1 if m == "AMDE" else 0.8, capsize=1.2,
-                  elinewidth=0.5, capthick=0.5, mew=0, label=m, zorder=3 if m == "AMDE" else 2)
+                  elinewidth=0.5, capthick=0.5, mew=0, label=LABEL.get(m, m), zorder=3 if m == "AMDE" else 2)
         v = [[float(r["mae_SCI"]) for r in rows if r["method"] == m and r["cond"] == "E1" and int(r["n"]) == n] for n in ns]
         a1.errorbar([n * 2 ** (0.035 * dodge[m]) for n in ns], [st.mean(x) for x in v], yerr=[ci(x) for x in v], **kw)
         v = [[float(r["mae_SCI"]) for r in rows if r["method"] == m and int(r["n"]) == 12 and
@@ -153,7 +159,6 @@ def summary(aggp, out):
 
 
 def reliability(d, calp, out):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from est_experiments import load_nodes, load_runs
 
     c = json.load(open(calp))
@@ -184,6 +189,78 @@ def reliability(d, calp, out):
     save(fig, out)
 
 
+def pareto(aggp, out):
+    import statistics as st
+
+    rows = list(csv.DictReader(open(aggp)))
+
+    def get(m, n, key, cond="E1"):
+        return [float(r[key]) for r in rows if r["method"] == m and r["cond"] == cond and int(r["n"]) == n]
+
+    nature_style()
+    fig, axes = plt.subplots(1, 3, figsize=(W2, 60 * MM))
+    ns = [6, 12, 24, 48]
+    meths = ["Legacy", "FODAC", "PushSum", "AMDE", "AMDE-PI", "Central", "Flooding"]
+    state = {"Central", "Flooding"}
+
+    def sty(m, **kw):
+        d = dict(color=COLOR[m], marker=MARK[m], ms=3.4, lw=1.1 if m.startswith("AMDE") else 0.8, label=LABEL.get(m, m),
+                 zorder=3 if m.startswith("AMDE") else 2)
+        if m in state:
+            d.update(mfc="white", mew=0.8)
+        else:
+            d.update(mew=0)
+        d.update(kw)
+        return d
+
+    a = axes[0]
+    for m in meths:
+        if m == "PushSum":  # 与 FODAC 的字节完全相同，不重复画
+            continue
+        a.plot(ns, [st.mean(get(m, n, "bytes")) for n in ns], **sty(m))
+    a.set_xscale("log", base=2)
+    a.set_yscale("log")
+    a.set_xticks(ns)
+    a.set_xticklabels([str(n) for n in ns])
+    a.set_xlabel("Swarm size $N$ (E1)")
+    a.set_ylabel("Mean bytes per vehicle per round")
+    panel(a, "a", dx=-0.2)
+
+    for a, n, t in ((axes[1], 12, "b"), (axes[2], 48, "c")):
+        for pre, m0 in (("AMDE", "AMDE"), ("Flood", "Flooding")):
+            bx = [st.mean(get(f"{pre}-B{b}", n, "bytes")) for b in (256, 512, 1024)]
+            by = [st.mean(get(f"{pre}-B{b}", n, "mae_SCI")) for b in (256, 512, 1024)]
+            a.plot(bx, by, color=COLOR[m0], ls=(0, (2, 1.5)), lw=0.6, marker="x", ms=3, mew=0.7, zorder=1,
+                   label="AMDE, byte-capped" if pre == "AMDE" else "Flooding, byte-capped")
+        for m in meths:
+            if m == "Legacy":
+                continue
+            x, y = st.mean(get(m, n, "bytes")), get(m, n, "mae_SCI")
+            ci = 1.96 * st.stdev(y) / len(y) ** 0.5
+            a.errorbar([x], [st.mean(y)], yerr=[ci], capsize=1.2, elinewidth=0.5, capthick=0.5, **sty(m))
+        from matplotlib.ticker import FixedLocator, NullFormatter, NullLocator
+        a.set_xscale("log")
+        tk = [200, 250, 300, 400] if n == 12 else [300, 500, 1000, 2000]
+        a.xaxis.set_major_locator(FixedLocator(tk))
+        a.xaxis.set_minor_locator(NullLocator())
+        a.xaxis.set_minor_formatter(NullFormatter())
+        a.set_xticklabels([str(v) for v in tk])
+        a.set_xlabel("Mean bytes per vehicle per round")
+        a.set_ylabel("SCI mean absolute error")
+        a.set_title(f"E1, $N={n}$", loc="left", fontweight="normal")
+        panel(a, t, dx=-0.2)
+    h, l = axes[2].get_legend_handles_labels()
+    h0, l0 = axes[0].get_legend_handles_labels()
+    hl = dict(zip(l, h))
+    for hh, ll in zip(h0, l0):
+        hl.setdefault(ll, hh)
+    order = ["Legacy", "FODAC", "PushSum", "AMDE", "AMDE-PI", "Central", "Flooding", "AMDE, byte-capped", "Flooding, byte-capped"]
+    fig.tight_layout(rect=(0, 0, 1, 0.86), w_pad=1.6)
+    fig.legend([hl[k] for k in order if k in hl], [k for k in order if k in hl], loc="lower center", ncol=5,
+               bbox_to_anchor=(0.5, 0.86))
+    save(fig, out)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "ts":
@@ -192,5 +269,7 @@ if __name__ == "__main__":
         summary(*sys.argv[2:4])
     elif cmd == "reliability":
         reliability(*sys.argv[2:5])
+    elif cmd == "pareto":
+        pareto(*sys.argv[2:4])
     else:
         sys.exit(__doc__)
