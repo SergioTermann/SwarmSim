@@ -22,7 +22,40 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 COMP = ["Motion", "Space", "Safety", "Topology", "Task", "SCI"]
-METHODS = [("Legacy", "#3b6fb6"), ("FODAC", "#f08a24"), ("Flooding", "#c93b33"), ("AMDE", "#7b4fb0")]
+
+# ---- Nature 风格：无衬线 7 pt、粗体小写分图标号、去掉上/右轴线、细线、单栏 89 mm / 双栏 183 mm ----
+MM = 1 / 25.4
+W1, W2 = 89 * MM, 182 * MM          # 单栏 / 双栏宽度（双栏取 IEEE \textwidth 7.16 in，按 1:1 嵌入）
+INK, INK2 = "#191919", "#666666"
+# 方法 → 颜色固定绑定（分类色按固定顺序分配，已用 validate_palette.js 校验相邻对）
+COLOR = {"AMDE": "#257de0", "Legacy": "#f47230", "Flooding": "#00b894",
+         "FODAC": "#f2a600", "PushSum": "#ee7fac", "Central": "#008a17"}
+MARK = {"AMDE": "o", "Legacy": "s", "Flooding": "D", "FODAC": "^", "PushSum": "v", "Central": "P"}
+
+
+def nature_style():
+    plt.rcParams.update({
+        "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+        "font.size": 7, "axes.titlesize": 7, "axes.labelsize": 7, "xtick.labelsize": 6, "ytick.labelsize": 6,
+        "legend.fontsize": 6, "mathtext.fontset": "custom", "mathtext.rm": "Arial", "mathtext.it": "Arial:italic", "mathtext.cal": "Arial", "mathtext.sf": "Arial", "mathtext.bf": "Arial:bold",
+        "axes.linewidth": 0.5, "axes.edgecolor": INK, "axes.labelcolor": INK, "text.color": INK,
+        "axes.spines.top": False, "axes.spines.right": False, "axes.titlepad": 3,
+        "xtick.major.width": 0.5, "ytick.major.width": 0.5, "xtick.major.size": 2.5, "ytick.major.size": 2.5,
+        "xtick.minor.size": 0, "ytick.minor.size": 0, "xtick.direction": "out", "ytick.direction": "out",
+        "xtick.color": INK, "ytick.color": INK, "lines.linewidth": 0.9, "lines.markersize": 3,
+        "legend.frameon": False, "legend.handlelength": 1.6, "legend.columnspacing": 1.2,
+        "pdf.fonttype": 42, "ps.fonttype": 42, "savefig.dpi": 600, "figure.dpi": 150,
+    })
+
+
+def panel(ax, letter, dx=-0.16):
+    ax.text(dx, 1.04, letter, transform=ax.transAxes, fontsize=8, fontweight="bold", va="bottom", ha="left")
+
+
+def save(fig, out):
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    fig.savefig(out, bbox_inches="tight", pad_inches=0.02)
+    print("->", out)
 
 
 def timeseries(d, calp, tag, out):
@@ -48,67 +81,75 @@ def timeseries(d, calp, tag, out):
             lo[m, i] = np.mean(np.clip(E[:, m] - half, 0, 1))
             hi[m, i] = np.mean(np.clip(E[:, m] + half, 0, 1))
 
-    plt.rcParams.update({"font.size": 8, "font.family": "serif"})
-    fig, axes = plt.subplots(2, 3, figsize=(7.16, 3.9), sharex=True)
+    nature_style()
+    fig, axes = plt.subplots(2, 3, figsize=(W2, 92 * MM), sharex=True, sharey=True)
     ref = by["AMDE"]
     tt = [float(r["t"]) for r in ref]
+    order = ["Legacy", "FODAC", "Flooding", "AMDE"]          # AMDE 最后画，位于最上层
     for k, ax in enumerate(axes.flat):
-        ax.fill_between(ts, lo[k], hi[k], color="#7b4fb0", alpha=0.16, lw=0, label="AMDE 90% interval (mean)")
-        ax.plot(tt, [float(r[f"truth{k}"]) for r in ref], "k", lw=1.4, label="Ground truth")
-        for m, c in METHODS:
+        ax.fill_between(ts, lo[k], hi[k], color="#b6d5f8", lw=0, label="AMDE 90% interval")
+        ax.plot(tt, [float(r[f"truth{k}"]) for r in ref], color=INK, lw=1.1, label="Ground truth")
+        for m in order:
             rs = by[m]
-            ax.plot([float(r["t"]) for r in rs], [float(r[f"truth{k}"]) + float(r[f"bias{k}"]) for r in rs], color=c, lw=0.8, label=m)
+            ax.plot([float(r["t"]) for r in rs], [float(r[f"truth{k}"]) + float(r[f"bias{k}"]) for r in rs],
+                    color=COLOR[m], lw=1.0 if m == "AMDE" else 0.7, label=m)
         for e in meta["events"]:
-            ax.axvline(e["t"], color="0.4", ls="--", lw=0.7)
-        ax.set_title(COMP[k], fontsize=8.5)
-        ax.set_ylim(-0.02, 1.02)
-        ax.grid(alpha=0.25, lw=0.4)
+            ax.axvline(e["t"], color=INK2, ls=(0, (3, 2)), lw=0.5)
+        ax.set_title(COMP[k], loc="left", x=0.0, fontweight="normal")
+        ax.set_ylim(0, 1.02)
+        ax.set_xlim(0, meta["dur"])
+        ax.set_yticks([0, 0.5, 1])
+        panel(ax, "abcdef"[k], dx=-0.2 if k % 3 == 0 else -0.1)
+    e0 = meta["events"][0]["t"]
+    axes[0, 0].text(e0 + 6, 1.03, "Compound fault", fontsize=6, color=INK2, va="bottom", ha="left", clip_on=False)
     for ax in axes[1]:
         ax.set_xlabel("Simulation time (s)")
     for ax in axes[:, 0]:
         ax.set_ylabel("Value")
     h, l = axes[0, 0].get_legend_handles_labels()
-    fig.legend(h, l, loc="lower center", ncol=6, fontsize=7, frameon=False, bbox_to_anchor=(0.5, -0.01))
-    fig.tight_layout(rect=(0, 0.05, 1, 1))
-    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-    fig.savefig(out, bbox_inches="tight")
-    print("->", out)
+    fig.tight_layout(rect=(0, 0, 1, 0.94), w_pad=0.8, h_pad=0.9)
+    fig.legend(h, l, loc="lower center", ncol=6, bbox_to_anchor=(0.5, 0.945))
+    save(fig, out)
 
 
 def summary(aggp, out):
     import statistics as st
 
     rows = list(csv.DictReader(open(aggp)))
-    plt.rcParams.update({"font.size": 8, "font.family": "serif"})
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.16, 2.5))
-    meths = [("Legacy", "#3b6fb6", "o"), ("Central", "#6a9f3a", "v"), ("FODAC", "#f08a24", "s"),
-             ("PushSum", "#2a9d8f", "^"), ("Flooding", "#c93b33", "D"), ("AMDE", "#7b4fb0", "*")]
+    nature_style()
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(W2, 58 * MM))
+    meths = ["Legacy", "Central", "FODAC", "PushSum", "Flooding", "AMDE"]
+    dodge = dict(zip(meths, np.linspace(-1, 1, len(meths))))   # 横向错开，避免误差棒重叠
 
     def ci(xs):
         return 1.96 * st.stdev(xs) / len(xs) ** 0.5
 
-    for m, c, mk in meths:
-        ns = [6, 12, 24, 48]
+    ns = [6, 12, 24, 48]
+    cs = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1]
+    for m in meths:
+        kw = dict(color=COLOR[m], marker=MARK[m], ms=3.2, lw=1.1 if m == "AMDE" else 0.8, capsize=1.2,
+                  elinewidth=0.5, capthick=0.5, mew=0, label=m, zorder=3 if m == "AMDE" else 2)
         v = [[float(r["mae_SCI"]) for r in rows if r["method"] == m and r["cond"] == "E1" and int(r["n"]) == n] for n in ns]
-        a1.errorbar(ns, [st.mean(x) for x in v], yerr=[ci(x) for x in v], color=c, marker=mk, ms=4, lw=1, capsize=2, label=m)
-        cs = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1]
+        a1.errorbar([n * 2 ** (0.035 * dodge[m]) for n in ns], [st.mean(x) for x in v], yerr=[ci(x) for x in v], **kw)
         v = [[float(r["mae_SCI"]) for r in rows if r["method"] == m and int(r["n"]) == 12 and
               (r["cond"] == "E1" if cc == 1.0 else r["cond"] == f"E2c{cc:g}")] for cc in cs]
-        a2.errorbar(cs, [st.mean(x) for x in v], yerr=[ci(x) for x in v], color=c, marker=mk, ms=4, lw=1, capsize=2, label=m)
+        a2.errorbar([cc + 0.008 * dodge[m] for cc in cs], [st.mean(x) for x in v], yerr=[ci(x) for x in v], **kw)
     a1.set_xscale("log", base=2)
-    a1.set_xticks([6, 12, 24, 48])
-    a1.set_xticklabels(["6", "12", "24", "48"])
+    a1.set_xticks(ns)
+    a1.set_xticklabels([str(n) for n in ns])
     a1.set_xlabel("Swarm size $N$ (scenario E1)")
+    a2.set_xticks(cs)
+    a2.set_xticklabels([f"{c:g}" for c in cs])
     a2.set_xlabel("Packet delivery scale $\\beta$ ($N=12$)")
     a2.invert_xaxis()
-    for a, t in ((a1, "(a)"), (a2, "(b)")):
-        a.set_ylabel("SCI MAE")
-        a.grid(alpha=0.25, lw=0.4)
-        a.set_title(t, fontsize=8.5)
-    a1.legend(fontsize=6.5, ncol=2, frameon=False)
-    fig.tight_layout()
-    fig.savefig(out, bbox_inches="tight")
-    print("->", out)
+    for a, t in ((a1, "a"), (a2, "b")):
+        a.set_ylabel("SCI mean absolute error")
+        a.set_ylim(bottom=0)
+        panel(a, t, dx=-0.13)
+    h, l = a1.get_legend_handles_labels()
+    fig.tight_layout(rect=(0, 0, 1, 0.9), w_pad=2.0)
+    fig.legend(h, l, loc="lower center", ncol=6, bbox_to_anchor=(0.5, 0.9))
+    save(fig, out)
 
 
 def reliability(d, calp, out):
@@ -120,22 +161,27 @@ def reliability(d, calp, out):
     sz, stride = set(c["n"]) if c.get("n") else None, c.get("stride", 1)
     X, E, _, _ = load_nodes(runs, set(c["test"]), 30, sz, stride)
     Xc, Ec, _, _ = load_nodes(runs, set(c["cal"]), 30, sz, stride)
-    plt.rcParams.update({"font.size": 8, "font.family": "serif"})
-    fig, ax = plt.subplots(figsize=(3.4, 3.0))
+    nature_style()
+    fig, ax = plt.subplots(figsize=(W1, 76 * MM))
     lv = np.linspace(0.5, 0.98, 13)
+    ccol = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", INK]
+    cmk = ["o", "s", "D", "^", "v", "o"]
+    ax.plot([0.5, 1], [0.5, 1], color=INK2, ls=(0, (3, 2)), lw=0.5, zorder=1, label="Ideal")
     for m in range(6):
         t = np.array(c["theta"][m])
         sc = Ec[:, m] / np.exp(Xc @ t)
         stt = E[:, m] / np.exp(X @ t)
-        ax.plot(lv, [np.mean(stt <= np.quantile(sc, l)) for l in lv], marker=".", ms=4, lw=1, label=COMP[m])
-    ax.plot([0.5, 1], [0.5, 1], "k--", lw=0.7)
+        ax.plot(lv, [np.mean(stt <= np.quantile(sc, l)) for l in lv], color=ccol[m], marker=cmk[m],
+                ms=2.6 if m < 5 else 3, mew=0, lw=1.1 if m == 5 else 0.8, label=COMP[m], zorder=3 if m == 5 else 2)
+    ax.set_xlim(0.48, 1.0)
+    ax.set_ylim(0.4, 1.0)
+    ax.set_aspect("equal", adjustable="box")
     ax.set_xlabel("Nominal coverage $1-\\alpha$")
     ax.set_ylabel("Empirical coverage (test seeds)")
-    ax.grid(alpha=0.25, lw=0.4)
-    ax.legend(fontsize=7, frameon=False)
+    h, l = ax.get_legend_handles_labels()
+    ax.legend(h[1:] + h[:1], l[1:] + l[:1], loc="upper left", ncol=1)
     fig.tight_layout()
-    fig.savefig(out, bbox_inches="tight")
-    print("->", out)
+    save(fig, out)
 
 
 if __name__ == "__main__":
