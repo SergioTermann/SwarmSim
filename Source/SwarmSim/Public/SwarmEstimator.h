@@ -1,0 +1,141 @@
+// 研究内容三：不完备信息下群聚能力分布式动态估计 —— AMDE 与对比方法（见 docs/distributed-estimation-design.md）
+// 所有方法在同一条仿真轨迹、同一组丢包实现上并行运行，只读取仿真状态，不影响集群行为，因此可做成对比较。
+#pragma once
+
+#include "CoreMinimal.h"
+#include "SwarmTypes.h"
+
+class ASwarmManager;
+class IFileHandle;
+
+/** 估计器每机输出：点估计、区间与误差特征 */
+struct FEstNodeOut
+{
+	bool bValid = false;
+	float Est[6] = { 0, 0, 0, 0, 0, 0 };
+	float Lo[6] = { 0, 0, 0, 0, 0, 0 };
+	float Hi[6] = { 0, 0, 0, 0, 0, 0 };
+	float Feat[6] = { 0, 0, 0, 0, 0, 0 };
+	float Dbg[4] = { 0, 0, 0, 0 }; // 调试：λ2 估计、UAV 分量规模、名册在役数、巨分量占比估计
+};
+
+/** 每轮按方法汇总（参与统计的个体：在役且非汇聚状态，与真值口径一致） */
+struct FEstSummary
+{
+	int32 N = 0;
+	float Mae[6] = {}, Bias[6] = {}, MaxE[6] = {}, Cover[6] = {}, Width[6] = {};
+};
+
+/** 本地原语：可加通道的原始量 */
+struct FEstPrim
+{
+	double V[3] = { 0, 0, 0 };
+	double S = 0;
+	double P[2] = { 0, 0 };
+	double R = 0;
+	double D = 0;
+	double Kappa = 1; // 本机使用的容差类补全的平均可补全度（无补全为 1）
+};
+
+/** 邻居表记录：i 最近一次收到 j 的广播时 j 的状态 */
+struct FEstRecord
+{
+	double T = -1e18;
+	FVector P = FVector::ZeroVector;
+	FVector V = FVector::ZeroVector;
+	double D = 0;
+	int32 Group = -1;
+	uint8 State = 0;
+	bool bCounted = false;
+	bool bRelay = false;
+	bool Known() const { return T > -1e17; }
+};
+
+/** 每轮共享视图：通信图、本轮送达结果、本地原语、任务层 */
+struct FEstContext
+{
+	double T = 0;
+	double Tc = 0.5;
+	int32 N = 0;                          // 无人机数；节点 N 为地面站
+	TArray<uint8> Active, Counted, Landed;
+	TArray<FVector> Pos;                  // 真实位置（只用于本机自身与机载相对感知）
+	TArray<TArray<int32>> Nb;             // N+1 个节点（含地面站）的邻居
+	TArray<TArray<float>> Qw;
+	TArray<TArray<uint8>> Got;            // Got[i][k]：Nb[i][k] 本轮的广播是否送达 i
+	TArray<uint8> Relay;
+	TArray<FEstPrim> UPlain, UImp;        // 只用新鲜信息 / 信息年龄外推 + 容差类补全
+	TArray<FCohesion> LegacyObs;          // 现有估计器的指标层局部观测
+	TArray<uint8> Event;                  // 本机本轮检测到突发事件
+	TArray<double> TaskEst;               // 每个节点的任务推进估计（N+1，统计量层方法共用）
+	TArray<int32> CueCount; TArray<double> CueT; // 任务线索数（地面站发布，经网络传播；位置与需求未知）
+	TArray<FEstRecord> Table;             // N*N 邻居表（i*N+j）
+	TArray<double> L2Link, L2LinkNoTtl;   // 链路状态层：各机由重建拓扑计算的 λ2（记录时效 10 s / 不过期）
+	FCohesion Truth;
+	float Weights[5] = { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f };
+	FVector BaseMast = FVector::ZeroVector;
+	const FEstRecord& Rec(int32 i, int32 j) const { return Table[i * N + j]; }
+};
+
+/** 链路状态行：某架无人机的 UAV 间邻接表与链路质量（不可变，按指针共享） */
+struct FLinkRow
+{
+	double T = -1e18;
+	TArray<int32> Nbr;
+	TArray<float> W;
+};
+
+/** 保形校准参数：log σ_m = θ_m0 + Σ_k θ_mk f_k，区间半宽 = q_m σ_m */
+struct FEstCalib
+{
+	float Theta[6][7];
+	float Q[6];
+	FEstCalib();
+};
+
+class FSwarmEstimator
+{
+public:
+	virtual ~FSwarmEstimator() {}
+	FString Name;
+	TArray<FEstNodeOut> Out; // 每架无人机
+	virtual void Reset(int32 N, uint32 Seed) = 0;
+	virtual void Round(const FEstContext& C) = 0;
+	virtual bool HasIntervals() const { return false; }
+};
+
+/** 估计器组 */
+class SWARMSIM_API FEstimatorBank
+{
+public:
+	FEstimatorBank();
+	~FEstimatorBank();
+	void Reset(int32 N, uint32 Seed);
+	void Round(const ASwarmManager& M);
+	int32 Find(const FString& Name) const;
+	bool StartLog(const FString& Dir, const FString& Tag);
+	void StopLog();
+	bool IsLogging() const { return SumFile != nullptr; }
+
+	TArray<TSharedPtr<FSwarmEstimator>> Methods;
+	TArray<FEstSummary> Summary;
+	FCohesion Truth;
+	double T = 0;
+	float CommScale = 1.f;   // 估计器数据包送达概率整体缩放（场景 E2）
+	int32 Rounds = 0;
+	FEstCalib Calib;
+	FString LogDir;
+
+private:
+	FRandomStream Rng;
+	FEstContext C;
+	TArray<uint8> PrevFault;
+	TArray<TArray<int32>> PrevNb;
+	TArray<double> PrevD;
+	TArray<TSharedPtr<const FLinkRow>> Rows; // (N+1)*N 链路状态表
+	IFileHandle* SumFile = nullptr;
+	IFileHandle* NodeFile = nullptr;
+	double LastEventTime = -1e9;
+	void BuildContext(const ASwarmManager& M);
+	void Summarize();
+	void WriteLog();
+};

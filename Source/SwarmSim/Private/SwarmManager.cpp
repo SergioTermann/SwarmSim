@@ -138,7 +138,9 @@ void ASwarmManager::InitWorld()
 void ASwarmManager::ResetScenario()
 {
 	++RunIndex;
-	Rng.Initialize(1000 + RunIndex * 7919);
+	CurrentSeed = PendingSeed >= 0 ? PendingSeed : 1000 + RunIndex * 7919;
+	PendingSeed = -1;
+	Rng.Initialize(CurrentSeed);
 
 	for (ASwarmUAV* A : UavActors) if (A) A->Destroy();
 	UavActors.Reset();
@@ -264,6 +266,7 @@ void ASwarmManager::ResetScenario()
 	Selected = 0; SelectedGroup = 0;
 	Log(ESwarmEventKind::Info, FString::Printf(TEXT("第 %d 轮实验开始：%d 架异构无人机、%d 个先验信息点，K-means 划分 %d 个任务区"), RunIndex, N, IntelPoints.Num(), NumGroups));
 	Log(ESwarmEventKind::Info, TEXT("实验配置：已知气流扰动区位置由地面站下发"));
+	EstBank.Reset(Uavs.Num(), (uint32)CurrentSeed);
 }
 
 void ASwarmManager::RunKMeans()
@@ -408,12 +411,14 @@ void ASwarmManager::Tick(float DeltaSeconds)
 	{
 		Accum += FMath::Min((double)DeltaSeconds, 0.1) * TimeScale * SwarmLab::SimPerLab; // TimeScale 以实验室时间计
 		int32 Guard = 0;
-		while (Accum >= Dt && Guard++ < 400)
+		const int32 MaxSteps = TimeScale > 4.f ? 4000 : 400;
+		while (Accum >= Dt && Guard++ < MaxSteps)
 		{
 			for (FUavSim& U : Uavs) { U.PrevPos = U.Pos; U.PrevHeading = U.Heading; }
 			Step();
 			Accum -= Dt;
 		}
+		if (Accum > 2 * Dt) Accum = Dt; // 算力跟不上时丢弃积压，避免切回常速后继续快进
 		Alpha = FMath::Clamp(Accum / Dt, 0.0, 1.0);
 	}
 
@@ -441,8 +446,8 @@ void ASwarmManager::Step()
 	if (SimTime >= TAllocNext) { AllocateTasks(); TAllocNext = SimTime + 2.0; }
 	if (SimTime >= TAuctionNext) { AuctionMigration(); TAuctionNext = SimTime + 3.0; }
 	if (SimTime >= TGameNext) { EvolutionGame(); TGameNext = SimTime + 3.0; }
-	if (SimTime >= TLambdaNext) { ComputeLambda2(); TLambdaNext = SimTime + 1.0; }
-	if (SimTime >= TMetricNext) { ComputeMetrics(); TMetricNext = SimTime + 0.5; }
+	if (SimTime >= TLambdaNext) { ComputeLambda2(); TLambdaNext = SimTime + 0.5; }
+	if (SimTime >= TMetricNext) { ComputeMetrics(); EstBank.Round(*this); TMetricNext = SimTime + 0.5; } // 估计器与真值同一时刻
 	if (SimTime >= TConsensusNext) { Consensus(); TConsensusNext = SimTime + 0.25; }
 	if (SimTime >= THistNext)
 	{

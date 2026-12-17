@@ -86,7 +86,7 @@ void ASwarmManager::ComputeMetrics()
 		if (Nearest < TNumericLimits<double>::Max()) MeanSpacing += Nearest;
 		Compactness += FVector::DistSquared2D(U.Pos, Center);
 	}
-	Truth[0] = SpeedSum > 1e-6 ? Clamp01(MeanVel.Size() / SpeedSum) : 0.0;
+	Truth[0] = SpeedSum > 1e-6 ? Clamp01(MeanVel.Size() * NA / SpeedSum) : 0.0; // 速度极化度 |Σv| / Σ|v|（MeanVel 已除以 NA）
 	const double IdealSpacing = 420.0; // 仿真米；约 0.84 m 的理想最近邻间距
 	const double SpacingScore = NA > 1 ? FMath::Exp(-FMath::Square((MeanSpacing / NA - IdealSpacing) / IdealSpacing)) : 1.0;
 	const double RefRadius = FMath::Max(1.0, FMath::Sqrt((double)NA) * IdealSpacing * 0.5);

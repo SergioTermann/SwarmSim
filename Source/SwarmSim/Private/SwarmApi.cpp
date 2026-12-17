@@ -180,7 +180,7 @@ FString ASwarmManager::HandleApi(const FString& Line)
 
 	ApiLastCall = FPlatformTime::Seconds();
 	static const TSet<FString> ReadOnly = { TEXT("ping"), TEXT("get_info"), TEXT("list_drones"), TEXT("get_state"), TEXT("get_all_states"),
-		TEXT("get_metrics"), TEXT("get_tasks"), TEXT("save_screenshot") }; // set_wind 等均视为控制类
+		TEXT("get_metrics"), TEXT("get_tasks"), TEXT("save_screenshot"), TEXT("get_estimates") }; // set_wind 等均视为控制类
 	if (!ReadOnly.Contains(M)) ++ApiCalls; // 仅控制类调用计数（界面据此自动收起启动设置面板）
 
 	auto Fail = [&](const FString& Msg) { Resp->SetStringField(TEXT("error"), Msg); return JsonText(Resp); };
@@ -298,11 +298,14 @@ FString ASwarmManager::HandleApi(const FString& Line)
 	{
 		const int32 N = (int32)GetNum(P, TEXT("n"), FleetSize);
 		const bool bReset = M == TEXT("reset") || GetBool(P, TEXT("reset"), true);
+		double Seed;
+		if (P->TryGetNumberField(TEXT("seed"), Seed)) PendingSeed = FMath::Max(0, (int32)Seed); // 固定随机种子，便于重复实验
 		SetFleetSize(N, bReset);
 		Log(ESwarmEventKind::Info, FString::Printf(TEXT("API：机队规模设为 %d 架%s"), FleetSize, bReset ? TEXT("，重新开始实验") : TEXT("（下一轮生效）")));
 		FObj O = MakeShared<FJsonObject>();
 		O->SetNumberField(TEXT("fleet_size"), FleetSize);
 		O->SetNumberField(TEXT("num_drones"), Uavs.Num());
+		O->SetNumberField(TEXT("seed"), CurrentSeed);
 		return OkObj(O);
 	}
 
@@ -463,7 +466,79 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		return OkTrue();
 	}
 
-	if (M == TEXT("set_time_scale")) { SetTimeScale((float)GetNum(P, TEXT("value"), 1)); return Ok(Num(TimeScale)); }
+	if (M == TEXT("set_time_scale")) { SetTimeScale((float)GetNum(P, TEXT("value"), 1), 64.f); return Ok(Num(TimeScale)); }
+
+	// ---- 研究内容三：分布式群聚能力估计实验接口 ----
+	if (M == TEXT("set_comm_scale"))
+	{
+		EstBank.CommScale = FMath::Clamp((float)GetNum(P, TEXT("value"), 1), 0.f, 1.f); // 只作用于估计器数据包
+		return Ok(Num(EstBank.CommScale));
+	}
+	if (M == TEXT("est_log"))
+	{
+		if (GetBool(P, TEXT("stop"), false)) { EstBank.StopLog(); return OkTrue(); }
+		FString Dir, Tag;
+		if (!P->TryGetStringField(TEXT("dir"), Dir) || Dir.IsEmpty()) Dir = FPaths::ProjectSavedDir() / TEXT("EstLogs");
+		if (FPaths::IsRelative(Dir)) Dir = FPaths::ProjectDir() / Dir;
+		Dir = FPaths::ConvertRelativePathToFull(Dir);
+		if (!P->TryGetStringField(TEXT("tag"), Tag) || Tag.IsEmpty()) Tag = FString::Printf(TEXT("seed%d"), CurrentSeed);
+		if (!EstBank.StartLog(Dir, Tag)) return Fail(TEXT("cannot open log files in ") + Dir);
+		return Ok(MakeShared<FJsonValueString>(Dir / Tag));
+	}
+	if (M == TEXT("set_calibration"))
+	{
+		const TArray<FVal>* Th = nullptr; const TArray<FVal>* Qs = nullptr;
+		if (P->TryGetArrayField(TEXT("theta"), Th) && Th->Num() == 6)
+			for (int32 m = 0; m < 6; ++m)
+			{
+				const TArray<FVal>& Row = (*Th)[m]->AsArray();
+				for (int32 k = 0; k < 7 && k < Row.Num(); ++k) EstBank.Calib.Theta[m][k] = (float)Row[k]->AsNumber();
+			}
+		if (P->TryGetArrayField(TEXT("q"), Qs) && Qs->Num() == 6)
+			for (int32 m = 0; m < 6; ++m) EstBank.Calib.Q[m] = (float)(*Qs)[m]->AsNumber();
+		return OkTrue();
+	}
+	if (M == TEXT("get_estimates"))
+	{
+		auto Arr6 = [](const float* V) { TArray<FVal> A; for (int32 m = 0; m < 6; ++m) A.Add(Num(V[m])); return MakeShared<FJsonValueArray>(A); };
+		FObj O = MakeShared<FJsonObject>();
+		O->SetNumberField(TEXT("sim_time"), EstBank.T);
+		O->SetNumberField(TEXT("seed"), CurrentSeed);
+		O->SetNumberField(TEXT("comm_scale"), EstBank.CommScale);
+		O->SetField(TEXT("truth"), Arr6(EstBank.Truth.V));
+		TArray<FVal> Ms;
+		for (int32 e = 0; e < EstBank.Methods.Num(); ++e)
+		{
+			const FEstSummary& S = EstBank.Summary[e];
+			FObj Mo = MakeShared<FJsonObject>();
+			Mo->SetStringField(TEXT("name"), EstBank.Methods[e]->Name);
+			Mo->SetNumberField(TEXT("n"), S.N);
+			Mo->SetField(TEXT("mae"), Arr6(S.Mae)); Mo->SetField(TEXT("bias"), Arr6(S.Bias)); Mo->SetField(TEXT("max_err"), Arr6(S.MaxE));
+			Mo->SetField(TEXT("coverage"), Arr6(S.Cover)); Mo->SetField(TEXT("width"), Arr6(S.Width));
+			Ms.Add(MakeShared<FJsonValueObject>(Mo));
+		}
+		O->SetArrayField(TEXT("methods"), Ms);
+		FString Want;
+		if (P->TryGetStringField(TEXT("estimator"), Want))
+		{
+			const int32 e = EstBank.Find(Want);
+			if (e < 0) return Fail(TEXT("unknown estimator ") + Want);
+			TArray<FVal> Ns;
+			const FSwarmEstimator& E = *EstBank.Methods[e];
+			for (int32 i = 0; i < E.Out.Num(); ++i)
+			{
+				const FEstNodeOut& Nd = E.Out[i];
+				if (!Nd.bValid) continue;
+				FObj Mo = MakeShared<FJsonObject>();
+				Mo->SetNumberField(TEXT("drone"), i);
+				Mo->SetField(TEXT("est"), Arr6(Nd.Est)); Mo->SetField(TEXT("lo"), Arr6(Nd.Lo)); Mo->SetField(TEXT("hi"), Arr6(Nd.Hi)); Mo->SetField(TEXT("features"), Arr6(Nd.Feat));
+				{ TArray<FVal> Dg; for (int32 k = 0; k < 4; ++k) Dg.Add(Num(Nd.Dbg[k])); Mo->SetArrayField(TEXT("debug"), Dg); }
+				Ns.Add(MakeShared<FJsonValueObject>(Mo));
+			}
+			O->SetArrayField(TEXT("nodes"), Ns);
+		}
+		return OkObj(O);
+	}
 	if (M == TEXT("pause")) { bPaused = GetBool(P, TEXT("value"), true); return OkTrue(); }
 	if (M == TEXT("set_camera"))
 	{

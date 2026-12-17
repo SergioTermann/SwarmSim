@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "SwarmTypes.h"
+#include "SwarmEstimator.h"
 #include "Components/LineBatchComponent.h"
 #include "SwarmManager.generated.h"
 
@@ -47,7 +48,7 @@ public:
 	void SelectGroupNext();
 	void SelectUav(int32 Index);
 	int32 PickUavAtScreen(const FVector2D& Screen, class APlayerController* PC) const;
-	void SetTimeScale(float S) { TimeScale = FMath::Clamp(S, 0.0625f, 4.f); }
+	void SetTimeScale(float S, float MaxScale = 4.f) { TimeScale = FMath::Clamp(S, 0.0625f, MaxScale); } // API 批量实验可放宽上限
 
 	// ---- 机队规模（界面 / API 设置，下一轮生效或立即重置） ----
 	int32 FleetSize = 6;
@@ -88,6 +89,10 @@ public:
 	TArray<float> CoopHist;
 	float Weights[5] = { 0.20f, 0.20f, 0.20f, 0.20f, 0.20f };
 	TArray<FScenarioForecast> ForecastBranches;
+	/** 研究内容三：AMDE 与对比估计器（并行、只读） */
+	FEstimatorBank EstBank;
+	int32 PendingSeed = -1;   // API reset 指定的随机种子（下一次重置生效）
+	int32 CurrentSeed = 0;
 	float InformationCoverage = 0.f;
 	float InformationDisagreement = 0.f;
 	double Lambda2 = 0;
