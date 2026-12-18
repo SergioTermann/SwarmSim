@@ -483,6 +483,16 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		EstBank.GeBad = FMath::Clamp((float)GetNum(P, TEXT("bad"), 0.1), 0.f, 1.f);
 		return Ok(Num(EstBank.LossModel));
 	}
+	if (M == TEXT("set_range_scale"))
+	{
+		CommRangeScale = FMath::Clamp(GetNum(P, TEXT("value"), 1), 0.2, 3.0); // UAV 间通信半径倍率（影响集群行为与估计器）
+		return Ok(Num(CommRangeScale));
+	}
+	if (M == TEXT("set_size_loss"))
+	{
+		EstBank.SizeBer = FMath::Clamp((float)GetNum(P, TEXT("ber"), 0), 0.f, 0.01f); // 0 关闭
+		return Ok(Num(EstBank.SizeBer));
+	}
 	if (M == TEXT("est_log"))
 	{
 		if (GetBool(P, TEXT("stop"), false)) { EstBank.StopLog(); return OkTrue(); }

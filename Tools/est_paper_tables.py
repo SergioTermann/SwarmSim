@@ -126,7 +126,7 @@ def tab_main(G, od, log):
         vals = [mean_ci(g, m, "mae_SCI") for m in BASE]
         best = min(v[0] for v in vals[:len(AGG)])
         L.append(lab(*c) + " & " + " & ".join(
-            fmt(v[0], v[1], mk.get((c, m), 0), bold=(m in AGG and abs(v[0] - best) < 1e-12))
+            fmt(v[0], v[1], mk.get((c, m), 0), bold=(m in AGG and round(v[0], 3) == round(best, 3)))
             for m, v in zip(BASE, vals)) + r" \\")
     L += [r"\bottomrule", r"\end{tabular}"]
     write(od, "tab_main.tex", L)
@@ -213,7 +213,7 @@ def tab_event(G, od, log):
         vals = [mean_ci(g, m, "event_int30")[0] for m in BASE]
         best = min(vals[:len(AGG)])
         L.append(SHORT[c[0]] + ("" if c[1] == 12 else f", $N{{=}}{c[1]}$") + " & " + " & ".join(
-            fmt(v, None, mk.get((c, m), 0), bold=(m in AGG and abs(v - best) < 1e-12), nd=2)
+            fmt(v, None, mk.get((c, m), 0), bold=(m in AGG and round(v, 2) == round(best, 2)), nd=2)
             for m, v in zip(BASE, vals)) + r" \\")
     L += [r"\bottomrule", r"\end{tabular}"]
     write(od, "tab_event.tex", L)

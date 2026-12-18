@@ -84,13 +84,16 @@ def cmd_run(a):
         for i, (cnd, n, seed) in enumerate(jobs):
             tag, comm, events = cnd[:3]
             loss = cnd[3] if len(cnd) > 3 else 0
-            name = f"{tag}_n{n}_s{seed}"
+            sfx = (f"r{a.range_scale:g}" if a.range_scale != 1 else "") + (f"p{a.size_ber:g}" if a.size_ber > 0 else "")
+            name = f"{tag}{sfx}_n{n}_s{seed}"
             if not a.force and os.path.exists(os.path.join(out, name + "_meta.json")):
                 continue
             t0 = time.time()
             s.call("reset", n=n, seed=seed)
             s.call("set_comm_scale", value=comm)
             s.call("set_loss_model", model=loss)
+            s.call("set_range_scale", value=a.range_scale)
+            s.call("set_size_loss", ber=a.size_ber)
             if calib:
                 s.call("set_calibration", theta=calib["theta"], q=calib["q"])
             s.call("est_log", dir=out, tag=name)
@@ -107,10 +110,11 @@ def cmd_run(a):
                 time.sleep(0.02)
             s.call("est_log", stop=True)
             s.set_time_scale(1)
-            meta = dict(tag=name, cond=tag, n=n, seed=seed, comm=comm, loss=loss, dur=a.dur, events=fired,
+            meta = dict(tag=name, cond=tag + sfx, base_cond=tag, range_scale=a.range_scale, size_ber=a.size_ber,
+                        n=n, seed=seed, comm=comm, loss=loss, dur=a.dur, events=fired,
                         calibrated=bool(calib), wall_s=round(time.time() - t0, 1))
             if a.gzip:
-                for suf in ("_summary.csv", "_nodes.csv"):
+                for suf in ("_summary.csv", "_nodes.csv", "_mnodes.csv", "_geo.csv", "_edges.csv"):
                     fp = os.path.join(out, name + suf)
                     if os.path.exists(fp):
                         with open(fp, "rb") as fi, gzip.open(fp + ".gz", "wb", compresslevel=3) as fo:
@@ -464,6 +468,8 @@ def main():
     r.add_argument("--calib", default="")
     r.add_argument("--out", default="exp/runs")
     r.add_argument("--force", action="store_true")
+    r.add_argument("--range-scale", type=float, default=1.0, help="UAV 间通信半径倍率")
+    r.add_argument("--size-ber", type=float, default=0.0, help=">0：包长相关丢包的等效误比特率")
     r.set_defaults(fn=cmd_run)
     q = sp.add_parser("report")
     q.add_argument("--dir", default="exp/runs")

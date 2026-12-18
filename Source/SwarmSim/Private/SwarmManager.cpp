@@ -546,8 +546,8 @@ bool ASwarmManager::SupportNear(const FVector& P) const
 
 double ASwarmManager::LinkQuality(const FUavSim& A, const FUavSim& B) const
 {
-	const double RA = (A.Role == EUavRole::Relay ? 2600.0 : 1500.0) * (A.bCommFault ? 0.35 : 1.0);
-	const double RB = (B.Role == EUavRole::Relay ? 2600.0 : 1500.0) * (B.bCommFault ? 0.35 : 1.0);
+	const double RA = (A.Role == EUavRole::Relay ? 2600.0 : 1500.0) * (A.bCommFault ? 0.35 : 1.0) * CommRangeScale;
+	const double RB = (B.Role == EUavRole::Relay ? 2600.0 : 1500.0) * (B.bCommFault ? 0.35 : 1.0) * CommRangeScale;
 	const double R = 0.5 * (RA + RB);
 	const double D = FVector::Dist(A.Pos, B.Pos);
 	if (D >= R) return 0;

@@ -18,6 +18,7 @@ struct FEstNodeOut
 	float Feat[6] = { 0, 0, 0, 0, 0, 0 };
 	float Dbg[4] = { 0, 0, 0, 0 }; // 调试：λ2 估计、UAV 分量规模、名册在役数、巨分量占比估计
 	float Bytes = 0;               // 本轮该机广播的估计载荷字节数（按字段量化规则计算，见 docs/results/review_experiments.md）
+	float Aux = -1;                // 诊断：统计量层方法的最小间距记录年龄（s；无记录为 -1）
 };
 
 /** 每轮按方法汇总（参与统计的个体：在役且非汇聚状态，与真值口径一致） */
@@ -75,6 +76,8 @@ struct FEstContext
 	TArray<int32> TaskBytes;              // N+1：任务层载荷字节（已知任务点 × 3 + 线索数 4）
 	TArray<int32> RowBytes;               // N+1：共享链路状态层中该节点已知的全部邻接行字节数
 	int32 Diam = 0, NComp = 0;            // 在役 UAV 通信图：最大连通分量的跳数直径、连通分量个数
+	bool bSizeLoss = false;               // 包长相关丢包：各方法按自身包长另行抽样送达（Got 为该方法的送达结果；链路状态层改用各方法自有的）
+	double RangeScale = 1.0;              // 通信半径倍率（与 ASwarmManager::CommRangeScale 一致，泛洪基线重建通信图时使用）
 	FCohesion Truth;
 	float Weights[5] = { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f };
 	FVector BaseMast = FVector::ZeroVector;
@@ -130,12 +133,13 @@ public:
 	float CommScale = 1.f;   // 估计器数据包送达概率整体缩放（场景 E2）
 	int32 LossModel = 0;     // 0：逐链路独立 Bernoulli；1：Gilbert–Elliott 突发丢包（每条有向链路一个两状态马尔可夫链）
 	float GeG2B = 0.02f, GeB2G = 0.1f, GeBad = 0.1f; // 每轮 好→坏 / 坏→好 转移概率；坏状态送达概率倍率
+	float SizeBer = 0.f;     // >0：包长相关丢包，送达概率再乘 (1−BER)^(8·发送方上一轮包长字节)；各方法分别抽样（公共随机数）
 	int32 Rounds = 0;
 	FEstCalib Calib;
 	FString LogDir;
 
 private:
-	FRandomStream Rng;
+	FRandomStream Rng, SizeRng;
 	FEstContext C;
 	TArray<uint8> PrevFault;
 	TArray<TArray<int32>> PrevNb;
@@ -144,6 +148,9 @@ private:
 	TMap<int64, uint8> GeState;              // Gilbert–Elliott：有向链路 (i,j) 是否处于坏状态
 	IFileHandle* SumFile = nullptr;
 	IFileHandle* NodeFile = nullptr;
+	IFileHandle* MNodeFile = nullptr;        // 多方法逐机估计（决策层指标、ε 敏感性）
+	IFileHandle* GeoFile = nullptr;          // 每 4 轮：在役 UAV 位置
+	IFileHandle* EdgeFile = nullptr;         // 每 4 轮：UAV 间链路及质量（重建攻击分析）
 	double LastEventTime = -1e9;
 	void BuildContext(const ASwarmManager& M);
 	void Summarize();

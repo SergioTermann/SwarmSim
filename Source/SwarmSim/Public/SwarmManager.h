@@ -91,6 +91,7 @@ public:
 	TArray<FScenarioForecast> ForecastBranches;
 	/** 研究内容三：AMDE 与对比估计器（并行、只读） */
 	FEstimatorBank EstBank;
+	double CommRangeScale = 1.0; // 通信半径倍率（补充实验：固定规模改变图直径；经 API set_range_scale 设置）
 	int32 PendingSeed = -1;   // API reset 指定的随机种子（下一次重置生效）
 	int32 CurrentSeed = 0;
 	float InformationCoverage = 0.f;
