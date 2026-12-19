@@ -108,6 +108,8 @@ public:
 	virtual ~FSwarmEstimator() {}
 	FString Name;
 	TArray<FEstNodeOut> Out; // 每架无人机
+	double ChannelLoad = 0;  // 信道争用模型下该方法的归一化负载 G（诊断用）
+	TArray<FString> Extra;   // 附加日志行（泄露攻击评估），由估计器组写出后清空
 	virtual void Reset(int32 N, uint32 Seed) = 0;
 	virtual void Round(const FEstContext& C) = 0;
 	virtual bool HasIntervals() const { return false; }
@@ -134,6 +136,8 @@ public:
 	int32 LossModel = 0;     // 0：逐链路独立 Bernoulli；1：Gilbert–Elliott 突发丢包（每条有向链路一个两状态马尔可夫链）
 	float GeG2B = 0.02f, GeB2G = 0.1f, GeBad = 0.1f; // 每轮 好→坏 / 坏→好 转移概率；坏状态送达概率倍率
 	float SizeBer = 0.f;     // >0：包长相关丢包，送达概率再乘 (1−BER)^(8·发送方上一轮包长字节)；各方法分别抽样（公共随机数）
+	float MacRate = 0.f;     // >0：信道争用模型的物理层速率（bit/s）；单一冲突域、时隙 ALOHA、按 MTU 分片
+	int32 MacMtu = 250, MacHdr = 30; // 每帧最大载荷与每帧开销（字节）
 	int32 Rounds = 0;
 	FEstCalib Calib;
 	FString LogDir;
@@ -148,6 +152,7 @@ private:
 	TMap<int64, uint8> GeState;              // Gilbert–Elliott：有向链路 (i,j) 是否处于坏状态
 	IFileHandle* SumFile = nullptr;
 	IFileHandle* NodeFile = nullptr;
+	IFileHandle* LeakFile = nullptr;         // 第四轮：加性层泄露攻击结果
 	IFileHandle* MNodeFile = nullptr;        // 多方法逐机估计（决策层指标、ε 敏感性）
 	IFileHandle* GeoFile = nullptr;          // 每 4 轮：在役 UAV 位置
 	IFileHandle* EdgeFile = nullptr;         // 每 4 轮：UAV 间链路及质量（重建攻击分析）

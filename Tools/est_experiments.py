@@ -84,7 +84,8 @@ def cmd_run(a):
         for i, (cnd, n, seed) in enumerate(jobs):
             tag, comm, events = cnd[:3]
             loss = cnd[3] if len(cnd) > 3 else 0
-            sfx = (f"r{a.range_scale:g}" if a.range_scale != 1 else "") + (f"p{a.size_ber:g}" if a.size_ber > 0 else "")
+            sfx = (f"r{a.range_scale:g}" if a.range_scale != 1 else "") + (f"p{a.size_ber:g}" if a.size_ber > 0 else "") \
+                + (f"m{a.mac_rate:g}u{a.mac_mtu}" if a.mac_rate > 0 else "")
             name = f"{tag}{sfx}_n{n}_s{seed}"
             if not a.force and os.path.exists(os.path.join(out, name + "_meta.json")):
                 continue
@@ -94,6 +95,7 @@ def cmd_run(a):
             s.call("set_loss_model", model=loss)
             s.call("set_range_scale", value=a.range_scale)
             s.call("set_size_loss", ber=a.size_ber)
+            s.call("set_mac", rate=a.mac_rate, mtu=a.mac_mtu, hdr=a.mac_hdr)
             if calib:
                 s.call("set_calibration", theta=calib["theta"], q=calib["q"])
             s.call("est_log", dir=out, tag=name)
@@ -111,10 +113,11 @@ def cmd_run(a):
             s.call("est_log", stop=True)
             s.set_time_scale(1)
             meta = dict(tag=name, cond=tag + sfx, base_cond=tag, range_scale=a.range_scale, size_ber=a.size_ber,
+                        mac_rate=a.mac_rate, mac_mtu=a.mac_mtu, mac_hdr=a.mac_hdr,
                         n=n, seed=seed, comm=comm, loss=loss, dur=a.dur, events=fired,
                         calibrated=bool(calib), wall_s=round(time.time() - t0, 1))
             if a.gzip:
-                for suf in ("_summary.csv", "_nodes.csv", "_mnodes.csv", "_geo.csv", "_edges.csv"):
+                for suf in ("_summary.csv", "_nodes.csv", "_mnodes.csv", "_geo.csv", "_edges.csv", "_leak.csv"):
                     fp = os.path.join(out, name + suf)
                     if os.path.exists(fp):
                         with open(fp, "rb") as fi, gzip.open(fp + ".gz", "wb", compresslevel=3) as fo:
@@ -470,6 +473,9 @@ def main():
     r.add_argument("--force", action="store_true")
     r.add_argument("--range-scale", type=float, default=1.0, help="UAV 间通信半径倍率")
     r.add_argument("--size-ber", type=float, default=0.0, help=">0：包长相关丢包的等效误比特率")
+    r.add_argument("--mac-rate", type=float, default=0.0, help=">0：信道争用模型的物理层速率（bit/s）")
+    r.add_argument("--mac-mtu", type=int, default=250, help="信道争用模型：每帧最大载荷（字节）")
+    r.add_argument("--mac-hdr", type=int, default=30, help="信道争用模型：每帧开销（字节）")
     r.set_defaults(fn=cmd_run)
     q = sp.add_parser("report")
     q.add_argument("--dir", default="exp/runs")

@@ -12,6 +12,9 @@
 
 namespace
 {
+	// Box–Muller 标准正态
+	double Gauss(FRandomStream& R) { const double U1 = FMath::Max(R.GetFraction(), 1e-12), U2 = R.GetFraction(); return FMath::Sqrt(-2.0 * FMath::Loge(U1)) * FMath::Cos(2.0 * PI * U2); }
+
 	constexpr double IdealSpacing = 420.0;   // 与 ComputeMetrics 一致（仿真米）
 	constexpr double RSense = 600.0;         // 机载相对感知半径（仿真米，约 1.2 m）
 	constexpr double TauFresh = 1.0;         // 不补全时视为“新鲜”的信息年龄（仿真秒）
@@ -402,12 +405,16 @@ struct FIdemLayer
 	// FreshSlack 秒以上即作废），使次序统计量记录随来源的当前值更新，而不是等 TTL 到期。不增加报文字段
 	bool bFresh = false;
 	double FreshSlack = 1.0;
+	// 第四轮：自适应 TTL 的年龄来源。0：收到的最小间距记录（原设计）；1：收到的领导者记录（最小编号个体每轮刷新，
+	// 其年龄即从该个体出发的传播时延，与次序统计量的合并规则无关）
+	int32 TtlSrc = 0;
 	TArray<FRec> MinD, Leader, LeaderU, DMax;      // N+1；DMax 以 -值 存储做最小合并
 	TArray<int32> Epoch;
 	TArray<uint8> RosterS; TArray<double> RosterT;  // (N+1)*N：0 离场 / 1 在役（汇聚）/ 2 在役计入
 	TArray<double> RosterTU;                        // 只经 UAV 间链路传播的心跳时间（判断 UAV 通信图是否连通）
 	TArray<int32> ClaimId; TArray<double> ClaimT;   // (N+1)*N
 	TArray<double> AgeEma;
+	TArray<double> AgeR;   // TtlSrc==2：名册心跳的最大在期年龄（≈ 心跳传播到最远个体的时延）
 
 	void Init(int32 InN)
 	{
@@ -416,9 +423,11 @@ struct FIdemLayer
 		Epoch.Init(0, N + 1);
 		RosterS.Init(0, (N + 1) * N); RosterT.Init(-1e18, (N + 1) * N); RosterTU.Init(-1e18, (N + 1) * N);
 		ClaimId.Init(-1, (N + 1) * N); ClaimT.Init(-1e18, (N + 1) * N);
-		AgeEma.Init(1.0, N + 1);
+		AgeEma.Init(1.0, N + 1); AgeR.Init(2.0, N + 1);
 	}
 	double Ttl(int32 n) const { return bTtl ? FMath::Clamp(TtlK * AgeEma[n] + 1.0, 2.0, 20.0) : 1e18; }
+	// 名册在期判定的阈值：TtlSrc==2 时与记录 TTL 解耦，取心跳最大传播时延的 1.5 倍 + 1 s
+	double RosterTtl(int32 n) const { return TtlSrc == 2 && bTtl ? FMath::Clamp(1.5 * AgeR[n] + 1.0, 2.0, 20.0) : Ttl(n); }
 	int32 RosterKnown(int32 n) const { int32 K = 0; for (int32 q = 0; q < N; ++q) K += RosterT[n * N + q] > -1e17; return K; }
 	int32 ClaimsValid(int32 n, double T) const { int32 K = 0; for (int32 q = 0; q < N; ++q) K += ClaimId[n * N + q] >= 0 && T - ClaimT[n * N + q] <= Ttl(n); return K; }
 	bool Valid(const FRec& R, int32 n, double T) const { return R.Id >= 0 && T - R.T <= Ttl(n); }
@@ -432,7 +441,7 @@ struct FIdemLayer
 	/** 连通分量规模：心跳年龄不超过 TTL 的个体数（幂等，不受混合偏置影响）。bUavOnly 只计经 UAV 链路传来的心跳 */
 	double CompCount(int32 n, double T, bool bUavOnly, bool bCountedOnly) const
 	{
-		const double Tau = FMath::Min(Ttl(n), 1e9);
+		const double Tau = FMath::Min(RosterTtl(n), 1e9);
 		double K = 0;
 		for (int32 j = 0; j < N; ++j)
 		{
@@ -516,7 +525,21 @@ struct FIdemLayer
 			{
 				const int32 j = C.Nb[n][k];
 				if (!C.Got[n][k]) continue;
-				if (M0[j].Id >= 0 && M0[j].Id != n) AgeEma[n] = 0.9 * AgeEma[n] + 0.1 * (T - M0[j].T);
+				{
+					const FRec& Ar = TtlSrc == 1 ? L0[j] : M0[j];
+					if (Ar.Id >= 0 && Ar.Id != n) AgeEma[n] = 0.9 * AgeEma[n] + 0.1 * (T - Ar.T);
+					if (TtlSrc == 2)
+					{
+						const double Tr = RosterTtl(n); double Mx = 0;
+						for (int32 q = 0; q < N; ++q)
+						{
+							if (q == n || q == j || RS0[j * N + q] == 0) continue;
+							const double A = T - RT0[j * N + q];
+							if (A <= Tr) Mx = FMath::Max(Mx, A);
+						}
+						AgeR[n] = 0.9 * AgeR[n] + 0.1 * Mx;
+					}
+				}
 				MergeMin(Leader[n], L0[j], n, true);
 				if (j < N && n < N) MergeMin(LeaderU[n], LU0[j], n, true);
 				Epoch[n] = FMath::Max(Epoch[n], E0[j]);
@@ -578,6 +601,10 @@ struct FStatConfig
 	int32 RowBits = 8;       // 链路状态行质量量化位数（<8 时使用方法自有的链路状态层）
 	// ---- 第三轮审稿补充 ----
 	bool bFresh = true;      // 次序统计量记录：源头取代 + 相对来源心跳的新鲜度（默认开启；false 为原 TTL 最小值合并）
+	// ---- 第四轮 ----
+	int32 TtlSrc = 0;        // 自适应 TTL 的年龄来源：0 最小间距记录；1 领导者记录；2 名册阈值与记录 TTL 解耦
+	double MaskStd = 0.0;    // >0：位置通道注入加零均值独立高斯掩码（cm），二阶矩通道按 2|p| 放大
+	bool bAttack = false;    // 加性层泄露的上界攻击（已知真实混合系数的最小二乘反演；只用于评估，不影响估计）
 };
 
 class FStatEstimator : public FSwarmEstimator
@@ -604,7 +631,9 @@ public:
 			Add.Step = Steps.GetData();
 		}
 		LinkOwn.QBits = Cfg.RowBits;
-		Idem.Init(N); Idem.bTtl = Cfg.bTtl; Idem.TtlK = Cfg.TtlK; Idem.bFresh = Cfg.bFresh;
+		MaskR.Initialize((int32)(Seed * 104729u + 11u));
+		if (Cfg.bAttack) { Coef.Init(N + 1, N); Coef.Mode = Cfg.Mode; Coef.bRS = Cfg.bRS; AttR.Initialize((int32)(Seed * 7919u + 3u)); AttBlock = -1; Att = -1; Obs.Reset(); }
+		Idem.Init(N); Idem.bTtl = Cfg.bTtl; Idem.TtlK = Cfg.TtlK; Idem.bFresh = Cfg.bFresh; Idem.TtlSrc = Cfg.TtlSrc;
 		LinkOwn.Reset(N); Cursor.Init(0, N + 1); SentBytes.Init(0, N + 1); RoundCount = 0;
 		PX.Init(0.0, N); PXJoined.Init(0, N); RecvX.Init(0.0, N * N); RecvT.Init(-1e18, N * N); L2PI.Init(0.0, N); LX.Init(0.0, N);
 		SeenEpoch.Init(0, N + 1); BoostUntil.Init(-1e9, N + 1);
@@ -724,6 +753,7 @@ public:
 		TArray<double> In; In.Init(0.0, NN * Q);
 		TArray<int32> NProxy; NProxy.Init(0, NN);
 		TArray<double> ProxyKappa; ProxyKappa.Init(0.0, NN);
+		TArray<TArray<int32>> ProxOf; ProxOf.SetNum(NN);
 		for (int32 n = 0; n < N; ++n)
 		{
 			if (!C.Active[n]) continue;
@@ -742,6 +772,11 @@ public:
 			X[0] = P.V[0] * Cn; X[1] = P.V[1] * Cn; X[2] = P.V[2] * Cn; X[3] = P.S * Cn;
 			X[4] = (P.P[0] - O.X) * Cn; X[5] = (P.P[1] - O.Y) * Cn; X[6] = (FMath::Square(P.P[0] - O.X) + FMath::Square(P.P[1] - O.Y)) * Cn; X[7] = P.D * Cn;
 			X[8] = Cn; X[9] = 1.0; X[10] = Ln; X[11] = C.T * Cn;
+			if (Cfg.MaskStd > 0 && Cn > 0)
+			{
+				const double Sg = Cfg.MaskStd, Rad = FMath::Sqrt(FMath::Square(P.P[0] - O.X) + FMath::Square(P.P[1] - O.Y));
+				X[4] += Sg * Gauss(MaskR); X[5] += Sg * Gauss(MaskR); X[6] += 2.0 * Rad * Sg * Gauss(MaskR);
+			}
 			if (Cfg.bPowerIter) { X[12] = PX[n]; X[13] = PX[n] * PX[n]; X[14] = PX[n] * LX[n]; }
 			if (!Cfg.bProxy) continue;
 			double Nc, Na; TArray<int32> Silent; Idem.Roster(n, C.T, Nc, Na, &Silent);
@@ -777,9 +812,11 @@ public:
 				X[4] += Pj.X - O.X; X[5] += Pj.Y - O.Y; X[6] += FMath::Square(Pj.X - O.X) + FMath::Square(Pj.Y - O.Y); X[7] += Rc.D;
 				X[8] += 1.0; X[11] += Rc.T;
 				NProxy[n]++; ProxyKappa[n] += Kap;
+				if (Cfg.bAttack) ProxOf[n].Add(j);
 			}
 		}
 		Add.Round(C, false, Part, In, Gamma);
+		if (Cfg.bAttack) AttackRound(C, Part, ProxOf, Gamma);
 
 		// 幂迭代（Yang 等 2010）：ẋ = −k1·Ave(x) − k2·Lx − k3·(Ave(x²) − 1)·x，λ2 ≈ (k3/k2)(1 − Ave(x²))；
 		// k2 = 1，k1 = k3 = 2·d̂max（d̂max 由幂等层的最大加权度记录给出），步长 0.15/d̂max；均值由加性层估计
@@ -883,6 +920,123 @@ public:
 	}
 
 private:
+	// ---- 加性层泄露的上界攻击（第四轮，审稿 Major 2）----
+	// 用独热注入并行运行一份加性层（相同遗忘率、相同送达），得到每份份额对各个体注入值的真实混合系数 K_jq；
+	// 每 20 s 随机俘获一架在役个体 a，记录 10 轮内收到的邻居份额（位置和 / 权重），已知 a 与其一跳邻居的位置，
+	// 假设其余个体在窗口内静止，以岭回归（先验为 a 自身的质心估计）反解其余个体位置。实际攻击者不知道 K，故为上界。
+	FMassLayer Coef;
+	FRandomStream AttR, MaskR;
+	double AttBlock = -1; int32 Att = -1;
+	struct FAttObs { TArray<double> K; double Sx = 0, Sy = 0, Sw = 0; TArray<FVector2D> Pos; TArray<uint8> Known; };
+	TArray<FAttObs> Obs;
+	int32 ObsRounds = 0;
+
+	void AttackRound(const FEstContext& C, const TArray<uint8>& Part, const TArray<TArray<int32>>& ProxOf, const TArray<double>& Gamma)
+	{
+		const int32 NN = N + 1;
+		TArray<double> InC; InC.Init(0.0, NN * N);
+		for (int32 n = 0; n < N; ++n)
+		{
+			if (!C.Active[n]) continue;
+			if (C.Counted[n]) InC[n * N + n] = 1.0;
+			for (int32 j : ProxOf[n]) InC[n * N + j] += 1.0;
+		}
+		Coef.Round(C, false, Part, InC, Gamma);
+
+		const double Blk = FMath::FloorToDouble(C.T / 20.0);
+		if (Blk != AttBlock)
+		{
+			AttBlock = Blk; Att = -1; Obs.Reset(); ObsRounds = 0;
+			TArray<int32> Cand; for (int32 n = 0; n < N; ++n) if (C.Active[n] && C.Counted[n]) Cand.Add(n);
+			if (Cand.Num() && C.T >= 30.0) Att = Cand[AttR.RandRange(0, Cand.Num() - 1)];
+		}
+		if (Att < 0) return;
+		const int32 A = Att;
+		if (!C.Active[A]) { Att = -1; return; }
+		TArray<FVector2D> Pos; Pos.SetNum(N);
+		for (int32 q = 0; q < N; ++q) Pos[q] = FVector2D(C.Pos[q].X, C.Pos[q].Y);
+		TArray<uint8> Known; Known.Init(0, N); Known[A] = 1;
+		for (int32 j : C.Nb[A]) if (j < N) Known[j] = 1;
+		for (int32 k = 0; k < C.Nb[A].Num(); ++k)
+		{
+			const int32 j = C.Nb[A][k];
+			if (j >= N || !C.Got[A][k] || !Part[j]) continue;
+			const double Sw = Add.Share[j * Q + 8];
+			if (Sw <= 1e-9) continue;
+			FAttObs O; O.Sw = Sw; O.Sx = Add.Share[j * Q + 4]; O.Sy = Add.Share[j * Q + 5];
+			O.K.SetNum(N); for (int32 q = 0; q < N; ++q) O.K[q] = Coef.Share[j * N + q];
+			O.Pos = Pos; O.Known = Known;
+			Obs.Add(MoveTemp(O));
+		}
+		if (++ObsRounds < 10) return;
+
+		// 求解：未知量为最终时刻不在 a 一跳内的计入个体
+		TArray<int32> Uk; TArray<int32> Col; Col.Init(-1, N);
+		for (int32 q = 0; q < N; ++q) if (!Known[q] && C.Active[q] && C.Counted[q]) { Col[q] = Uk.Num(); Uk.Add(q); }
+		const int32 M = Uk.Num();
+		const double* Ya = Add.Get(A);
+		const FVector2D Prior = Ya[8] > 1e-9 ? FVector2D(Ya[4] / Ya[8], Ya[5] / Ya[8]) : Pos[A];
+		if (M > 0 && Obs.Num() > 0)
+		{
+			TArray<double> G; G.Init(0.0, M * M);
+			TArray<double> Bx, By; Bx.Init(0.0, M); By.Init(0.0, M);
+			for (const FAttObs& O : Obs)
+			{
+				double Rx = O.Sx, Ry = O.Sy;
+				TArray<double> Row; Row.Init(0.0, M);
+				for (int32 q = 0; q < N; ++q)
+				{
+					if (O.K[q] == 0.0) continue;
+					if (Col[q] >= 0) Row[Col[q]] = O.K[q] / O.Sw;
+					else { Rx -= O.K[q] * O.Pos[q].X; Ry -= O.K[q] * O.Pos[q].Y; } // 已知个体（或不计入者，按真实位置扣除：对攻击者有利）
+				}
+				Rx /= O.Sw; Ry /= O.Sw;
+				for (int32 u = 0; u < M; ++u)
+				{
+					if (Row[u] == 0.0) continue;
+					Bx[u] += Row[u] * Rx; By[u] += Row[u] * Ry;
+					for (int32 v = 0; v < M; ++v) G[u * M + v] += Row[u] * Row[v];
+				}
+			}
+			double Dmax = 0; for (int32 u = 0; u < M; ++u) Dmax = FMath::Max(Dmax, G[u * M + u]);
+			const double Lam = 1e-3 * Dmax + 1e-12;
+			for (int32 u = 0; u < M; ++u) { G[u * M + u] += Lam; Bx[u] += Lam * Prior.X; By[u] += Lam * Prior.Y; }
+			// 高斯消元（对称正定）
+			TArray<double> Gm = G;
+			for (int32 c = 0; c < M; ++c)
+			{
+				const double Pv = Gm[c * M + c];
+				for (int32 r = c + 1; r < M; ++r)
+				{
+					const double F = Gm[r * M + c] / Pv;
+					if (F == 0.0) continue;
+					for (int32 v = c; v < M; ++v) Gm[r * M + v] -= F * Gm[c * M + v];
+					Bx[r] -= F * Bx[c]; By[r] -= F * By[c];
+				}
+			}
+			TArray<double> X, Yv; X.Init(0.0, M); Yv.Init(0.0, M);
+			for (int32 r = M - 1; r >= 0; --r)
+			{
+				double Sx = Bx[r], Sy = By[r];
+				for (int32 v = r + 1; v < M; ++v) { Sx -= Gm[r * M + v] * X[v]; Sy -= Gm[r * M + v] * Yv[v]; }
+				X[r] = Sx / Gm[r * M + r]; Yv[r] = Sy / Gm[r * M + r];
+			}
+			// 一跳之外、与 a 连通的个体（UAV 通信图，BFS 跳数）
+			TArray<int32> Hop; Hop.Init(-1, N); Hop[A] = 0;
+			TArray<int32> Qu; Qu.Add(A);
+			for (int32 h = 0; h < Qu.Num(); ++h)
+				for (int32 j : C.Nb[Qu[h]]) if (j < N && C.Active[j] && Hop[j] < 0) { Hop[j] = Hop[Qu[h]] + 1; Qu.Add(j); }
+			for (int32 u = 0; u < M; ++u)
+			{
+				const int32 q = Uk[u];
+				const double Eo = FVector2D::Distance(FVector2D(X[u], Yv[u]), Pos[q]);
+				const double Ec = FVector2D::Distance(Prior, Pos[q]);
+				Extra.Add(FString::Printf(TEXT("%.2f,%s,%d,%d,%d,%.1f,%.1f,%d\n"), C.T, *Name, A, q, Hop[q], Eo, Ec, Obs.Num()));
+			}
+		}
+		Att = -1; Obs.Reset();
+	}
+
 	int32 N = 0, Q = 12, RoundCount = 0;
 	FLinkState LinkOwn;                 // 字节预算变体自有的链路状态层
 	TArray<int32> Cursor, SentBytes;
@@ -1195,6 +1349,17 @@ FEstimatorBank::FEstimatorBank()
 	// ---- 第三轮审稿补充：次序统计量记录的源新鲜度合并已设为默认（所有统计量层方法共用）；消融：恢复原 TTL 最小值合并 ----
 	Stat(TEXT("AMDE-noFresh"), [](FStatConfig& c) { c.bFresh = false; });
 	Stat(TEXT("AMDE-PI-noFresh"), [](FStatConfig& c) { c.bPowerIter = true; c.bFresh = false; });
+	// ---- 第四轮：TTL 年龄来源改为领导者记录；幂迭代层 + 名册轮转字节预算（受限信道） ----
+	Stat(TEXT("AMDE-ttlL"), [](FStatConfig& c) { c.TtlSrc = 1; });
+	Stat(TEXT("AMDE-PI-ttlL"), [](FStatConfig& c) { c.bPowerIter = true; c.TtlSrc = 1; });
+	Stat(TEXT("AMDE-noFresh-ttlL"), [](FStatConfig& c) { c.bFresh = false; c.TtlSrc = 1; });
+	Stat(TEXT("AMDE-ttlR"), [](FStatConfig& c) { c.TtlSrc = 2; });
+	Stat(TEXT("AMDE-PI-ttlR"), [](FStatConfig& c) { c.bPowerIter = true; c.TtlSrc = 2; });
+	for (int32 B : { 192, 256 })
+		Stat(*FString::Printf(TEXT("AMDE-PI-B%d"), B), [B](FStatConfig& c) { c.bPowerIter = true; c.Budget = B; });
+	Stat(TEXT("AMDE-atk"), [](FStatConfig& c) { c.bAttack = true; });
+	Stat(TEXT("AMDE-atk-m1000"), [](FStatConfig& c) { c.bAttack = true; c.MaskStd = 1000.0; });
+	Stat(TEXT("AMDE-atk-m3000"), [](FStatConfig& c) { c.bAttack = true; c.MaskStd = 3000.0; });
 	Link = MakeShared<FLinkState>();
 	Summary.SetNum(Methods.Num());
 }
@@ -1227,7 +1392,7 @@ void FEstimatorBank::BuildContext(const ASwarmManager& M)
 	if (C.N != N || C.Table.Num() != N * N) Reset(N, 0);
 	C.T = M.SimTime; C.Tc = 0.5;
 	C.RangeScale = M.CommRangeScale;
-	C.bSizeLoss = SizeBer > 0;
+	C.bSizeLoss = SizeBer > 0 || MacRate > 0;
 	C.Truth = M.Truth;
 	for (int32 m = 0; m < 5; ++m) C.Weights[m] = M.Weights[m];
 	C.BaseMast = M.BasePosM() + FVector(-90, 40, 330);
@@ -1437,25 +1602,42 @@ void FEstimatorBank::Round(const ASwarmManager& M)
 {
 	if (M.Uavs.Num() == 0) return;
 	BuildContext(M);
-	if (SizeBer > 0)
+	if (SizeBer > 0 || MacRate > 0)
 	{
 		// 包长相关丢包：公共随机数 U[i][k] 对所有方法相同；方法 e 的送达 = 基础送达 ∧ U < (1−BER)^(8·B_j^e)，
 		// B_j^e 为发送方 j 在该方法下上一轮的包长（地面站取在役 UAV 平均）
 		const TArray<TArray<uint8>> G0 = C.Got;
 		TArray<TArray<float>> Uu; Uu.SetNum(C.N + 1);
 		for (int32 i = 0; i <= C.N; ++i) { Uu[i].SetNum(C.Nb[i].Num()); for (float& u : Uu[i]) u = SizeRng.FRand(); }
-		const double Lb = FMath::Loge(1.0 - (double)SizeBer) * 8.0;
+		const double Lb = SizeBer > 0 ? FMath::Loge(1.0 - (double)SizeBer) * 8.0 : 0.0;
 		for (const TSharedPtr<FSwarmEstimator>& E : Methods)
 		{
 			double Avg = 0; int32 Cnt = 0;
 			for (const FEstNodeOut& O : E->Out) if (O.bValid) { Avg += O.Bytes; ++Cnt; }
 			Avg = Cnt ? Avg / Cnt : 0.0;
+			auto BytesOf = [&](int32 j) { return j < C.N && E->Out.IsValidIndex(j) && E->Out[j].bValid ? (double)E->Out[j].Bytes : Avg; };
+			auto Frames = [&](double B) { return FMath::Max(1.0, FMath::CeilToDouble(B / FMath::Max(1, MacMtu))); };
+			// 信道争用（第四轮）：全场单一冲突域；各方法按“只有该协议在信道上”计算负载 G = Σ 空口时间 / 轮周期，
+			// 每帧成功概率 exp(−G)（时隙 ALOHA，泊松近似）；包按 MTU 分片，任一分片失败即整包丢失
+			double LogPf = 0.0;
+			if (MacRate > 0)
+			{
+				double Air = 0.0;
+				for (int32 j = 0; j <= C.N; ++j)
+				{
+					if (j < C.N && !C.Active[j]) continue;
+					const double B = BytesOf(j);
+					Air += (B + Frames(B) * MacHdr) * 8.0 / (double)MacRate;
+				}
+				LogPf = -Air / C.Tc;
+				E->ChannelLoad = Air / C.Tc;
+			}
 			for (int32 i = 0; i <= C.N; ++i)
 				for (int32 k = 0; k < C.Nb[i].Num(); ++k)
 				{
 					const int32 j = C.Nb[i][k];
-					const double B = j < C.N && E->Out.IsValidIndex(j) && E->Out[j].bValid ? E->Out[j].Bytes : Avg;
-					C.Got[i][k] = G0[i][k] && Uu[i][k] < FMath::Exp(Lb * B);
+					const double B = BytesOf(j);
+					C.Got[i][k] = G0[i][k] && Uu[i][k] < FMath::Exp(Lb * B + (MacRate > 0 ? LogPf * Frames(B) : 0.0));
 				}
 			E->Round(C);
 		}
@@ -1466,6 +1648,7 @@ void FEstimatorBank::Round(const ASwarmManager& M)
 	LastEventTime = M.LastEventTime;
 	Summarize();
 	if (SumFile) WriteLog();
+	else for (const TSharedPtr<FSwarmEstimator>& Mt : Methods) Mt->Extra.Reset();
 }
 
 void FEstimatorBank::Summarize()
@@ -1507,6 +1690,7 @@ bool FEstimatorBank::StartLog(const FString& Dir, const FString& Tag)
 	SumFile = PF.OpenWrite(*(Dir / (Tag + TEXT("_summary.csv"))));
 	NodeFile = PF.OpenWrite(*(Dir / (Tag + TEXT("_nodes.csv"))));
 	MNodeFile = PF.OpenWrite(*(Dir / (Tag + TEXT("_mnodes.csv"))));
+	LeakFile = PF.OpenWrite(*(Dir / (Tag + TEXT("_leak.csv"))));
 	GeoFile = PF.OpenWrite(*(Dir / (Tag + TEXT("_geo.csv"))));
 	EdgeFile = PF.OpenWrite(*(Dir / (Tag + TEXT("_edges.csv"))));
 	if (!SumFile || !NodeFile || !MNodeFile || !GeoFile || !EdgeFile) { StopLog(); return false; }
@@ -1514,6 +1698,7 @@ bool FEstimatorBank::StartLog(const FString& Dir, const FString& Tag)
 	Put(MNodeFile, TEXT("t,method,node,est0,est1,est2,est3,est4,est5,aux\n"));
 	Put(GeoFile, TEXT("t,i,x,y,z,relay,counted\n"));
 	Put(EdgeFile, TEXT("t,a,b,q\n"));
+	if (LeakFile) Put(LeakFile, TEXT("t,method,att,q,hops,err_or,err_c,nobs\n"));
 	auto Cols = [](const TCHAR* P) { FString S; for (int32 m = 0; m < 6; ++m) S += FString::Printf(TEXT(",%s%d"), P, m); return S; };
 	const FString H1 = TEXT("t,method,n,last_event") + Cols(TEXT("truth")) + Cols(TEXT("mae")) + Cols(TEXT("bias")) + Cols(TEXT("maxe")) + Cols(TEXT("cover")) + Cols(TEXT("width")) + TEXT(",bytes,maxbytes,diam,ncomp\n");
 	const FString H2 = TEXT("t,node") + Cols(TEXT("truth")) + Cols(TEXT("est")) + Cols(TEXT("lo")) + Cols(TEXT("hi")) + Cols(TEXT("f")) + TEXT("\n");
@@ -1527,7 +1712,7 @@ void FEstimatorBank::StopLog()
 {
 	if (SumFile) { SumFile->Flush(); delete SumFile; SumFile = nullptr; }
 	if (NodeFile) { NodeFile->Flush(); delete NodeFile; NodeFile = nullptr; }
-	for (IFileHandle** F : { &MNodeFile, &GeoFile, &EdgeFile }) if (*F) { (*F)->Flush(); delete *F; *F = nullptr; }
+	for (IFileHandle** F : { &MNodeFile, &GeoFile, &EdgeFile, &LeakFile }) if (*F) { (*F)->Flush(); delete *F; *F = nullptr; }
 }
 
 void FEstimatorBank::WriteLog()
@@ -1545,7 +1730,7 @@ void FEstimatorBank::WriteLog()
 
 	// 多方法逐机估计
 	{
-		static const TCHAR* Logged[] = { TEXT("Legacy"), TEXT("FODAC"), TEXT("PushSum"), TEXT("Flooding"), TEXT("Central"), TEXT("AMDE"), TEXT("AMDE-PI"), TEXT("AMDE-RQ"), TEXT("AMDE-q16"), TEXT("AMDE-noFresh") };
+		static const TCHAR* Logged[] = { TEXT("Legacy"), TEXT("FODAC"), TEXT("PushSum"), TEXT("Flooding"), TEXT("Central"), TEXT("AMDE"), TEXT("AMDE-PI"), TEXT("AMDE-RQ"), TEXT("AMDE-q16"), TEXT("AMDE-noFresh"), TEXT("AMDE-ttlL"), TEXT("AMDE-PI-ttlL"), TEXT("AMDE-noFresh-ttlL"), TEXT("AMDE-ttlR"), TEXT("AMDE-PI-ttlR"), TEXT("AMDE-PI-B192"), TEXT("AMDE-PI-B256"), TEXT("AMDE-atk-m1000"), TEXT("AMDE-atk-m3000") };
 		FString Ms;
 		for (const TCHAR* Nm : Logged)
 		{
@@ -1560,6 +1745,12 @@ void FEstimatorBank::WriteLog()
 			}
 		}
 		FTCHARToUTF8 U(*Ms); MNodeFile->Write((const uint8*)U.Get(), U.Length());
+	}
+	// 泄露攻击结果（只有带攻击评估的方法产生）
+	{
+		FString Ls;
+		for (const TSharedPtr<FSwarmEstimator>& Mt : Methods) { for (const FString& Row : Mt->Extra) Ls += Row; Mt->Extra.Reset(); }
+		if (LeakFile && !Ls.IsEmpty()) { FTCHARToUTF8 U(*Ls); LeakFile->Write((const uint8*)U.Get(), U.Length()); }
 	}
 	// 几何与链路（每 4 轮）
 	if (Rounds % 4 == 0)

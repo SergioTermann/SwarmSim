@@ -493,6 +493,14 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		EstBank.SizeBer = FMath::Clamp((float)GetNum(P, TEXT("ber"), 0), 0.f, 0.01f); // 0 关闭
 		return Ok(Num(EstBank.SizeBer));
 	}
+	if (M == TEXT("set_mac"))
+	{
+		// 信道争用模型（第四轮）：rate 物理层速率 bit/s（0 关闭），mtu 每帧最大载荷字节，hdr 每帧开销字节
+		EstBank.MacRate = FMath::Max(0.f, (float)GetNum(P, TEXT("rate"), 0));
+		EstBank.MacMtu = FMath::Clamp((int32)GetNum(P, TEXT("mtu"), 250), 16, 65535);
+		EstBank.MacHdr = FMath::Clamp((int32)GetNum(P, TEXT("hdr"), 30), 0, 1000);
+		return Ok(Num(EstBank.MacRate));
+	}
 	if (M == TEXT("est_log"))
 	{
 		if (GetBool(P, TEXT("stop"), false)) { EstBank.StopLog(); return OkTrue(); }
