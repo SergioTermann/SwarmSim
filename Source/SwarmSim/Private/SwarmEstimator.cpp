@@ -398,6 +398,10 @@ struct FIdemLayer
 	int32 N = 0;
 	bool bTtl = true;
 	double TtlK = 3.0;
+	// 第三轮审稿：源头取代（同一来源的记录以较新者为准，不论大小）+ 相对来源心跳的新鲜度（记录早于该来源已知最新心跳
+	// FreshSlack 秒以上即作废），使次序统计量记录随来源的当前值更新，而不是等 TTL 到期。不增加报文字段
+	bool bFresh = false;
+	double FreshSlack = 1.0;
 	TArray<FRec> MinD, Leader, LeaderU, DMax;      // N+1；DMax 以 -值 存储做最小合并
 	TArray<int32> Epoch;
 	TArray<uint8> RosterS; TArray<double> RosterT;  // (N+1)*N：0 离场 / 1 在役（汇聚）/ 2 在役计入
@@ -418,6 +422,12 @@ struct FIdemLayer
 	int32 RosterKnown(int32 n) const { int32 K = 0; for (int32 q = 0; q < N; ++q) K += RosterT[n * N + q] > -1e17; return K; }
 	int32 ClaimsValid(int32 n, double T) const { int32 K = 0; for (int32 q = 0; q < N; ++q) K += ClaimId[n * N + q] >= 0 && T - ClaimT[n * N + q] <= Ttl(n); return K; }
 	bool Valid(const FRec& R, int32 n, double T) const { return R.Id >= 0 && T - R.T <= Ttl(n); }
+	/** 次序统计量记录（最小间距、最大度）的有效性：bFresh 时还要求不早于来源的已知最新心跳 − FreshSlack */
+	bool ValidOS(const FRec& R, int32 n, double T) const
+	{
+		if (!Valid(R, n, T)) return false;
+		return !bFresh || R.Id >= N || R.T >= RosterT[n * N + R.Id] - FreshSlack;
+	}
 
 	/** 连通分量规模：心跳年龄不超过 TTL 的个体数（幂等，不受混合偏置影响）。bUavOnly 只计经 UAV 链路传来的心跳 */
 	double CompCount(int32 n, double T, bool bUavOnly, bool bCountedOnly) const
@@ -462,10 +472,10 @@ struct FIdemLayer
 			if (n < N && !C.Active[n]) continue;
 			if (bUav)
 			{
-				if (OwnD[n] >= 0 && (!Valid(MinD[n], n, T) || OwnD[n] <= MinD[n].V || MinD[n].Id == n)) MinD[n] = { OwnD[n], n, T };
+				if (OwnD[n] >= 0 && (!ValidOS(MinD[n], n, T) || OwnD[n] <= MinD[n].V || MinD[n].Id == n)) MinD[n] = { OwnD[n], n, T };
 				if (!Valid(Leader[n], n, T) || n <= Leader[n].Id) Leader[n] = { (double)n, n, T };
 				if (!Valid(LeaderU[n], n, T) || n <= LeaderU[n].Id) LeaderU[n] = { (double)n, n, T };
-				if (!Valid(DMax[n], n, T) || -OwnDeg[n] <= DMax[n].V || DMax[n].Id == n) DMax[n] = { -OwnDeg[n], n, T };
+				if (!ValidOS(DMax[n], n, T) || -OwnDeg[n] <= DMax[n].V || DMax[n].Id == n) DMax[n] = { -OwnDeg[n], n, T };
 				if (Raise[n]) Epoch[n]++;
 				RosterS[n * N + n] = C.Counted[n] ? 2 : 1; RosterT[n * N + n] = T; RosterTU[n * N + n] = T;
 				for (int32 j : Want[n])
@@ -491,6 +501,14 @@ struct FIdemLayer
 			const double Sv = bById ? Src.Id : Src.V, Dv = bById ? Dst.Id : Dst.V;
 			if (!Valid(Dst, n, T) || Sv < Dv || (Sv == Dv && Src.T > Dst.T)) Dst = Src;
 		};
+		// 次序统计量：bFresh 时同源取较新者，且按来源心跳判新鲜度（在名册合并之后进行，见下）
+		auto MergeOS = [&](FRec& Dst, const FRec& Src, int32 n)
+		{
+			if (!bFresh) { MergeMin(Dst, Src, n, false); return; }
+			if (!ValidOS(Src, n, T)) return;
+			if (Src.Id == Dst.Id) { if (Src.T > Dst.T) Dst = Src; return; }
+			if (!ValidOS(Dst, n, T) || Src.V < Dst.V || (Src.V == Dst.V && Src.T > Dst.T)) Dst = Src;
+		};
 		for (int32 n = 0; n <= N; ++n)
 		{
 			if (n < N && !C.Active[n]) continue;
@@ -499,10 +517,8 @@ struct FIdemLayer
 				const int32 j = C.Nb[n][k];
 				if (!C.Got[n][k]) continue;
 				if (M0[j].Id >= 0 && M0[j].Id != n) AgeEma[n] = 0.9 * AgeEma[n] + 0.1 * (T - M0[j].T);
-				MergeMin(MinD[n], M0[j], n, false);
 				MergeMin(Leader[n], L0[j], n, true);
 				if (j < N && n < N) MergeMin(LeaderU[n], LU0[j], n, true);
-				MergeMin(DMax[n], D0[j], n, false);
 				Epoch[n] = FMath::Max(Epoch[n], E0[j]);
 				for (int32 q = 0; q < N; ++q)
 				{
@@ -518,6 +534,24 @@ struct FIdemLayer
 						if (Cd < 0 || T - ClaimT[n * N + q] > Ttl(n) || Cs < Cd || (Cs == Cd && CT0[j * N + q] > ClaimT[n * N + q])) { ClaimId[n * N + q] = Cs; ClaimT[n * N + q] = CT0[j * N + q]; }
 					}
 				}
+			}
+		}
+		// 3) 次序统计量合并（名册心跳已更新，供 bFresh 判新鲜度；bFresh=false 时与原顺序合并结果相同）
+		for (int32 n = 0; n <= N; ++n)
+		{
+			if (n < N && !C.Active[n]) continue;
+			for (int32 k = 0; k < C.Nb[n].Num(); ++k)
+			{
+				const int32 j = C.Nb[n][k];
+				if (!C.Got[n][k]) continue;
+				MergeOS(MinD[n], M0[j], n);
+				MergeOS(DMax[n], D0[j], n);
+			}
+			if (bFresh && n < N)
+			{
+				// 合并后若持有的记录已被其来源的更新心跳淘汰，退回本机记录
+				if (!ValidOS(MinD[n], n, T)) MinD[n] = OwnD[n] >= 0 ? FRec{ OwnD[n], n, T } : FRec();
+				if (!ValidOS(DMax[n], n, T)) DMax[n] = FRec{ -OwnDeg[n], n, T };
 			}
 		}
 	}
@@ -542,6 +576,8 @@ struct FStatConfig
 	bool bRQ = false;        // 幂迭代改用 Rayleigh 商读出：λ2 ≈ Σx(Lx)/Σx²（两个和由加性层给出）
 	int32 Bits = 0;          // >0：加性层定点量化位数（running sum 取模传输；位置以地面站为原点）
 	int32 RowBits = 8;       // 链路状态行质量量化位数（<8 时使用方法自有的链路状态层）
+	// ---- 第三轮审稿补充 ----
+	bool bFresh = true;      // 次序统计量记录：源头取代 + 相对来源心跳的新鲜度（默认开启；false 为原 TTL 最小值合并）
 };
 
 class FStatEstimator : public FSwarmEstimator
@@ -568,7 +604,7 @@ public:
 			Add.Step = Steps.GetData();
 		}
 		LinkOwn.QBits = Cfg.RowBits;
-		Idem.Init(N); Idem.bTtl = Cfg.bTtl; Idem.TtlK = Cfg.TtlK;
+		Idem.Init(N); Idem.bTtl = Cfg.bTtl; Idem.TtlK = Cfg.TtlK; Idem.bFresh = Cfg.bFresh;
 		LinkOwn.Reset(N); Cursor.Init(0, N + 1); SentBytes.Init(0, N + 1); RoundCount = 0;
 		PX.Init(0.0, N); PXJoined.Init(0, N); RecvX.Init(0.0, N * N); RecvT.Init(-1e18, N * N); L2PI.Init(0.0, N); LX.Init(0.0, N);
 		SeenEpoch.Init(0, N + 1); BoostUntil.Init(-1e9, N + 1);
@@ -1156,6 +1192,9 @@ FEstimatorBank::FEstimatorBank()
 	{ TSharedPtr<FFloodEstimator> F = MakeShared<FFloodEstimator>(false); F->bQ16 = true; F->Name = TEXT("Flood-q16"); Methods.Add(F); }
 	// 链路行质量粗量化（2 位）：降低泄露的代价
 	Stat(TEXT("AMDE-row2b"), [](FStatConfig& c) { c.RowBits = 2; });
+	// ---- 第三轮审稿补充：次序统计量记录的源新鲜度合并已设为默认（所有统计量层方法共用）；消融：恢复原 TTL 最小值合并 ----
+	Stat(TEXT("AMDE-noFresh"), [](FStatConfig& c) { c.bFresh = false; });
+	Stat(TEXT("AMDE-PI-noFresh"), [](FStatConfig& c) { c.bPowerIter = true; c.bFresh = false; });
 	Link = MakeShared<FLinkState>();
 	Summary.SetNum(Methods.Num());
 }
@@ -1506,7 +1545,7 @@ void FEstimatorBank::WriteLog()
 
 	// 多方法逐机估计
 	{
-		static const TCHAR* Logged[] = { TEXT("Legacy"), TEXT("FODAC"), TEXT("PushSum"), TEXT("Flooding"), TEXT("Central"), TEXT("AMDE"), TEXT("AMDE-PI"), TEXT("AMDE-RQ"), TEXT("AMDE-q16") };
+		static const TCHAR* Logged[] = { TEXT("Legacy"), TEXT("FODAC"), TEXT("PushSum"), TEXT("Flooding"), TEXT("Central"), TEXT("AMDE"), TEXT("AMDE-PI"), TEXT("AMDE-RQ"), TEXT("AMDE-q16"), TEXT("AMDE-noFresh") };
 		FString Ms;
 		for (const TCHAR* Nm : Logged)
 		{

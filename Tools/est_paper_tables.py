@@ -29,9 +29,9 @@ AGG = ["Legacy", "FODAC", "PushSum", "AMDE", "AMDE-PI"]
 STATE = ["Central", "Flooding"]
 BASE = AGG + STATE
 BHEAD = ["Legacy", "FODAC", "PushSum", "AMDE", "AMDE-PI", "Central", "Flooding"]
-ABL = ["AMDE", "AMDE-ML", "AMDE-noRS", "AMDE-noLeak", "AMDE-fixedG", "AMDE-noTTLrec", "AMDE-noProxy",
+ABL = ["AMDE", "AMDE-ML", "AMDE-noRS", "AMDE-noLeak", "AMDE-fixedG", "AMDE-noTTLrec", "AMDE-noFresh", "AMDE-noProxy",
        "AMDE+Impute", "FODAC+P", "PushSum+P"]
-ABL_HEAD = ["Full", "ML", "noRS", "noLeak", "fixed$\\gamma$", "noTTL", "noProxy", "+Impute", "FODAC+P", "PushSum+P"]
+ABL_HEAD = ["Full", "ML", "noRS", "noLeak", "fixed$\\gamma$", "noTTL", "noFresh", "noProxy", "+Impute", "FODAC+P", "PushSum+P"]
 REF = "AMDE"
 
 

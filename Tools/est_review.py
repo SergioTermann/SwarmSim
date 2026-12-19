@@ -276,7 +276,7 @@ def sec_ablation(A, S):
               title="表 R6  加上代理注入后的 FODAC / PushSum（与 AMDE 只差加性层）", show_ci=False)
     sig_table(A, cells, ["AMDE-noTTL", "AMDE-noTTLrec", "AMDE-noTTLrow", "AMDE"],
               title="表 R7  TTL 拆分：记录不过期 / 链路行不过期", show_ci=False)
-    sig_table(A, cells, ["AMDE-ML", "AMDE-noRS", "AMDE-noLeak", "AMDE-fixedG", "AMDE+Impute", "AMDE-noProxy", "AMDE"],
+    sig_table(A, cells, ["AMDE-ML", "AMDE-noRS", "AMDE-noLeak", "AMDE-fixedG", "AMDE+Impute", "AMDE-noProxy", "AMDE-noFresh", "AMDE"],
               title="表 R8  原消融（重跑，Holm 校正）", show_ci=False)
     sig_table(A, cells, ["AMDE-PI", "AMDE"], key="mae_topology",
               title="表 R9a  拓扑分量 MAE：分布式幂迭代（AMDE-PI）与链路状态重建（AMDE）", show_ci=True)

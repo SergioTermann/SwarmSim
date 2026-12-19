@@ -1,0 +1,12 @@
+N=12: SCI bias +0.0082, MAE 0.0446
+  motion    mean log-ratio +0.0157  mean |log-ratio| 0.0899
+  space     mean log-ratio +0.0249  mean |log-ratio| 0.1005
+  safety    mean log-ratio +0.1144  mean |log-ratio| 0.1366
+  topology  mean log-ratio -0.0626  mean |log-ratio| 0.0702
+  task      mean log-ratio -0.0696  mean |log-ratio| 0.0992
+N=48: SCI bias +0.0206, MAE 0.0582
+  motion    mean log-ratio +0.0212  mean |log-ratio| 0.0891
+  space     mean log-ratio +0.0041  mean |log-ratio| 0.0208
+  safety    mean log-ratio +0.1384  mean |log-ratio| 0.3257
+  topology  mean log-ratio -0.0495  mean |log-ratio| 0.0578
+  task      mean log-ratio -0.0032  mean |log-ratio| 0.0138

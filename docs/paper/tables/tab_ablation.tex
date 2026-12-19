@@ -1,17 +1,17 @@
-\begin{tabular}{lcccccccc|cc}
+\begin{tabular}{lccccccccc|cc}
 \toprule
-Condition & Full & ML & noRS & noLeak & fixed$\gamma$ & noTTL & noProxy & +Impute & FODAC+P & PushSum+P \\
+Condition & Full & ML & noRS & noLeak & fixed$\gamma$ & noTTL & noFresh & noProxy & +Impute & FODAC+P & PushSum+P \\
 \midrule
-E1 Nominal & 0.056 & 0.174$^{\dagger}$ & 0.064$^{\dagger}$ & 0.060$^{\dagger}$ & 0.058$^{\dagger}$ & 0.123$^{\dagger}$ & 0.060$^{\dagger}$ & 0.057 & 0.071$^{\dagger}$ & 0.065$^{\dagger}$ \\
-E2 $\beta{=}0.3$ & 0.059 & 0.179$^{\dagger}$ & 0.069$^{\dagger}$ & 0.061 & 0.061 & 0.121$^{\dagger}$ & 0.066$^{\dagger}$ & 0.060 & 0.073$^{\dagger}$ & 0.073$^{\dagger}$ \\
-E2 $\beta{=}0.1$ & 0.061 & 0.191$^{\dagger}$ & 0.066$^{\dagger}$ & 0.062 & 0.062$^{\dagger}$ & 0.120$^{\dagger}$ & 0.073$^{\dagger}$ & 0.062$^{\dagger}$ & 0.068$^{\dagger}$ & 0.070$^{\dagger}$ \\
-E3 Churn & 0.061 & 0.187$^{\dagger}$ & 0.068$^{\dagger}$ & 0.064$^{\dagger}$ & 0.063 & 0.126$^{\dagger}$ & 0.066$^{\dagger}$ & 0.061 & 0.076$^{\dagger}$ & 0.070$^{\dagger}$ \\
-E4 Comm.\ fault & 0.058 & 0.174$^{\dagger}$ & 0.066$^{\dagger}$ & 0.062$^{\dagger}$ & 0.061$^{\dagger}$ & 0.121$^{\dagger}$ & 0.061$^{\dagger}$ & 0.059 & 0.072$^{\dagger}$ & 0.067$^{\dagger}$ \\
-E5 Airflow & 0.052 & 0.154$^{\dagger}$ & 0.062$^{\dagger}$ & 0.056$^{\dagger}$ & 0.056$^{\dagger}$ & 0.116$^{\dagger}$ & 0.056$^{\dagger}$ & 0.054 & 0.068$^{\dagger}$ & 0.063$^{\dagger}$ \\
-E6 Compound & 0.060 & 0.168$^{\dagger}$ & 0.066$^{\dagger}$ & 0.063 & 0.062 & 0.121$^{\dagger}$ & 0.064$^{\dagger}$ & 0.061 & 0.075$^{\dagger}$ & 0.067$^{\dagger}$ \\
+E1 Nominal & 0.043 & 0.174$^{\dagger}$ & 0.054$^{\dagger}$ & 0.049$^{\dagger}$ & 0.047$^{\dagger}$ & 0.085$^{\dagger}$ & 0.056$^{\dagger}$ & 0.048$^{\dagger}$ & 0.044 & 0.063$^{\dagger}$ & 0.056$^{\dagger}$ \\
+E2 $\beta{=}0.3$ & 0.044 & 0.177$^{\dagger}$ & 0.055$^{\dagger}$ & 0.047$^{\dagger}$ & 0.046$^{\dagger}$ & 0.093$^{\dagger}$ & 0.055$^{\dagger}$ & 0.051$^{\dagger}$ & 0.045 & 0.061$^{\dagger}$ & 0.059$^{\dagger}$ \\
+E2 $\beta{=}0.1$ & 0.050 & 0.189$^{\dagger}$ & 0.055$^{\dagger}$ & 0.052$^{\dagger}$ & 0.051$^{\dagger}$ & 0.115$^{\dagger}$ & 0.059$^{\dagger}$ & 0.064$^{\dagger}$ & 0.051$^{\dagger}$ & 0.061$^{\dagger}$ & 0.060$^{\dagger}$ \\
+E3 Churn & 0.042 & 0.169$^{\dagger}$ & 0.054$^{\dagger}$ & 0.046$^{\dagger}$ & 0.045$^{\dagger}$ & 0.081$^{\dagger}$ & 0.055$^{\dagger}$ & 0.046$^{\dagger}$ & 0.043 & 0.057$^{\dagger}$ & 0.054$^{\dagger}$ \\
+E4 Comm.\ fault & 0.045 & 0.169$^{\dagger}$ & 0.059$^{\dagger}$ & 0.051$^{\dagger}$ & 0.051$^{\dagger}$ & 0.089$^{\dagger}$ & 0.057$^{\dagger}$ & 0.050$^{\dagger}$ & 0.046 & 0.064$^{\dagger}$ & 0.061$^{\dagger}$ \\
+E5 Airflow & 0.048 & 0.176$^{\dagger}$ & 0.059$^{\dagger}$ & 0.051$^{\dagger}$ & 0.050$^{\dagger}$ & 0.085$^{\dagger}$ & 0.061$^{\dagger}$ & 0.051$^{\dagger}$ & 0.048 & 0.066$^{\dagger}$ & 0.060$^{\dagger}$ \\
+E6 Compound & 0.044 & 0.166$^{\dagger}$ & 0.057$^{\dagger}$ & 0.050$^{\dagger}$ & 0.049$^{\dagger}$ & 0.095$^{\dagger}$ & 0.054$^{\dagger}$ & 0.049$^{\dagger}$ & 0.046$^{\dagger}$ & 0.062$^{\dagger}$ & 0.059$^{\dagger}$ \\
 \midrule
-E1 Nominal, $N{=}6$ & 0.038 & 0.075$^{\dagger}$ & 0.046$^{\dagger}$ & 0.043$^{\dagger}$ & 0.041$^{\dagger}$ & 0.058$^{\dagger}$ & 0.043$^{\dagger}$ & 0.038 & 0.046 & 0.048$^{\dagger}$ \\
-E1 Nominal, $N{=}24$ & 0.069 & 0.231$^{\dagger}$ & 0.077$^{\dagger}$ & 0.070 & 0.070 & 0.124$^{\dagger}$ & 0.071 & 0.069 & 0.079$^{\dagger}$ & 0.076$^{\dagger}$ \\
-E1 Nominal, $N{=}48$ & 0.080 & 0.285$^{\dagger}$ & 0.082$^{\dagger}$ & 0.080 & 0.080 & 0.090$^{\dagger}$ & 0.080 & 0.079 & 0.081$^{\dagger}$ & 0.081$^{\dagger}$ \\
+E1 Nominal, $N{=}6$ & 0.034 & 0.075$^{\dagger}$ & 0.042$^{\dagger}$ & 0.040$^{\dagger}$ & 0.038$^{\dagger}$ & 0.062$^{\dagger}$ & 0.038$^{\dagger}$ & 0.040$^{\dagger}$ & 0.035 & 0.045$^{\dagger}$ & 0.045$^{\dagger}$ \\
+E1 Nominal, $N{=}24$ & 0.043 & 0.231$^{\dagger}$ & 0.057$^{\dagger}$ & 0.044 & 0.045 & 0.084$^{\dagger}$ & 0.069$^{\dagger}$ & 0.046$^{\dagger}$ & 0.043 & 0.058$^{\dagger}$ & 0.055$^{\dagger}$ \\
+E1 Nominal, $N{=}48$ & 0.053 & 0.285$^{\dagger}$ & 0.064$^{\dagger}$ & 0.053 & 0.054 & 0.072$^{\dagger}$ & 0.080$^{\dagger}$ & 0.054$^{\dagger}$ & 0.053 & 0.062$^{\dagger}$ & 0.062$^{\dagger}$ \\
 \bottomrule
 \end{tabular}

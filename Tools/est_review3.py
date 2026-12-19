@@ -28,6 +28,10 @@ EVAL = set(range(6, 21))
 TAUS = [0.05, 0.08, 0.12]
 BIN = 5.0
 METHODS = ["Legacy", "FODAC", "PushSum", "AMDE", "AMDE-PI", "Central", "Flooding"]
+# 环境变量 R3_REF 指定用哪种方法顶替“AMDE”的位置做分析（例如 AMDE-noFresh 做消融对照）
+REF = os.environ.get("R3_REF", "AMDE")
+if REF not in METHODS:
+    METHODS.append(REF)
 DONORS = ["truth", "Flooding"]
 GROUPS = [("N=12", lambda m: m["n"] == 12 and m["cond"] in N12),
           ("N=24", lambda m: m["n"] == 24 and m["cond"] in ("E1", "E6")),
@@ -75,6 +79,8 @@ def worker(meta):
         x = M[m]
         k = x["t"] >= T0
         D[m] = {kk: v[k] for kk, v in x.items()}
+    if REF != "AMDE":
+        D["AMDE"] = D[REF]
     A = D["AMDE"]
     # 每轮真值与在役机数（真值对所有机相同）
     u, idx, cnt = np.unique(A["t"], return_index=True, return_counts=True)
@@ -368,13 +374,16 @@ def main():
     S = {}
     emit("# 第三轮审稿补充分析：平凡基准与分量替换归因")
     emit()
-    emit(f"数据：sweep4 中 {len(R)} 个回合（N=12 十个条件、N=24/48 的 E1 与 E6，种子 1–20，理想链路、默认通信半径）；t ≥ 30 s。")
+    emit(f"数据：补充研究中 {len(R)} 个回合（N=12 十个条件、N=24/48 的 E1 与 E6，种子 1–20，理想链路、默认通信半径）；t ≥ 30 s。")
     emit()
     sec_trivial(R, P, S)
     sec_sub(R, S)
-    open(os.path.join(out, "review3.md"), "w").write("\n".join(OUT) + "\n")
-    json.dump(S, open(os.path.join(out, "review3.json"), "w"), indent=1, ensure_ascii=False, default=float)
-    print("->", os.path.join(out, "review3.md"))
+    sfx = "" if REF == "AMDE" else "_" + REF
+    if sfx:
+        OUT.insert(1, f"\n（本文件中“AMDE”指 {REF}。）")
+    open(os.path.join(out, f"review3{sfx}.md"), "w").write("\n".join(OUT) + "\n")
+    json.dump(S, open(os.path.join(out, f"review3{sfx}.json"), "w"), indent=1, ensure_ascii=False, default=float)
+    print("->", os.path.join(out, f"review3{sfx}.md"))
 
 
 if __name__ == "__main__":
