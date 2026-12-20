@@ -158,6 +158,51 @@ def summary(aggp, out):
     save(fig, out)
 
 
+
+def diffplot(aggp, out):
+    """配对差值图：方法 − AMDE（按种子配对）的均值与 95% CI；Legacy 差值约 0.15，超出纵轴，在图注说明"""
+    import statistics as st
+
+    rows = list(csv.DictReader(open(aggp)))
+    nature_style()
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(W2, 56 * MM))
+    meths = ["Central", "FODAC", "PushSum", "Flooding", "AMDE-PI"]
+    dodge = dict(zip(meths, np.linspace(-1, 1, len(meths))))
+    V = defaultdict(dict)
+    for r in rows:
+        V[(r["method"], r["cond"], int(r["n"]))][int(r["seed"])] = float(r["mae_SCI"])
+
+    def d(m, cond, n):
+        a, b = V.get((m, cond, n), {}), V.get(("AMDE", cond, n), {})
+        ss = sorted(set(a) & set(b))
+        x = [a[s] - b[s] for s in ss]
+        return (st.mean(x), 1.96 * st.stdev(x) / len(x) ** 0.5) if len(x) > 2 else (np.nan, np.nan)
+
+    ns = [6, 12, 24, 48]
+    cs = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1]
+    for m in meths:
+        kw = dict(color=COLOR[m], marker=MARK[m], ms=3.2, lw=0.8, capsize=1.2, elinewidth=0.5, capthick=0.5, mew=0, label=LABEL.get(m, m), zorder=2)
+        v = [d(m, "E1", n) for n in ns]
+        a1.errorbar([n * 2 ** (0.035 * dodge[m]) for n in ns], [x[0] for x in v], yerr=[x[1] for x in v], **kw)
+        v = [d(m, "E1" if cc == 1.0 else f"E2c{cc:g}", 12) for cc in cs]
+        a2.errorbar([cc + 0.008 * dodge[m] for cc in cs], [x[0] for x in v], yerr=[x[1] for x in v], **kw)
+    a1.set_xscale("log", base=2)
+    a1.set_xticks(ns)
+    a1.set_xticklabels([str(n) for n in ns])
+    a1.set_xlabel("Swarm size $N$ (scenario E1)")
+    a2.set_xticks(cs)
+    a2.set_xticklabels([f"{c:g}" for c in cs])
+    a2.set_xlabel("Packet delivery scale $\\beta$ ($N=12$)")
+    a2.invert_xaxis()
+    for a, t in ((a1, "a"), (a2, "b")):
+        a.axhline(0, color=INK2, lw=0.5, ls="--", zorder=1)
+        a.set_ylabel("Index MAE difference to AMDE")
+        panel(a, t, dx=-0.13)
+    h, l = a1.get_legend_handles_labels()
+    fig.tight_layout(rect=(0, 0, 1, 0.9), w_pad=2.0)
+    fig.legend(h, l, loc="lower center", ncol=5, bbox_to_anchor=(0.5, 0.9))
+    save(fig, out)
+
 def reliability(d, calp, out):
     from est_experiments import load_nodes, load_runs
 
@@ -267,6 +312,8 @@ if __name__ == "__main__":
         timeseries(*sys.argv[2:6])
     elif cmd == "summary":
         summary(*sys.argv[2:4])
+    elif cmd == "diff":
+        diffplot(*sys.argv[2:4])
     elif cmd == "reliability":
         reliability(*sys.argv[2:5])
     elif cmd == "pareto":

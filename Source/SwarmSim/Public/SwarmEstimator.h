@@ -26,6 +26,7 @@ struct FEstSummary
 {
 	int32 N = 0;
 	float Mae[6] = {}, Bias[6] = {}, MaxE[6] = {}, Cover[6] = {}, Width[6] = {};
+	float CMae[6] = {}; // 相对“所在连通分量”的可观测真值（运动 / 空间 / 安全按分量内个体计算，拓扑与任务同全局真值）
 	float Bytes = 0, MaxBytes = 0; // 在役无人机每轮广播载荷的平均 / 最大字节数
 };
 
@@ -61,6 +62,7 @@ struct FEstContext
 	double Tc = 0.5;
 	int32 N = 0;                          // 无人机数；节点 N 为地面站
 	TArray<uint8> Active, Counted, Landed;
+	TArray<int32> Group;                  // 各机当前所属子群（本机已知；分层 push-sum 的分层键）
 	TArray<FVector> Pos;                  // 真实位置（只用于本机自身与机载相对感知）
 	TArray<TArray<int32>> Nb;             // N+1 个节点（含地面站）的邻居
 	TArray<TArray<float>> Qw;

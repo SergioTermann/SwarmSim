@@ -151,6 +151,7 @@ void ASwarmManager::ResetScenario()
 	Hazards.Reset(); HazardMats.Reset(); Drops.Reset(); Events.Reset(); Links.Reset();
 	TruthHist.Reset(); EstHist.Reset(); EstMinHist.Reset(); EstMaxHist.Reset(); CoopHist.Reset();
 	Uavs.Reset(); Groups.Reset(); IntelPoints.Reset(); KMeansHistory.Reset();
+	ScheduledEvents.Reset(); FiredEventTimes.Reset();
 	SimTime = 0; Accum = 0; bMissionComplete = false; KitsDelivered = 0; SitesReported = 0; Migrations = 0; HeadChangesTotal = 0;
 	TCommNext = TGossipNext = TElectNext = TAllocNext = TAuctionNext = TGameNext = TMetricNext = TConsensusNext = TLambdaNext = THistNext = TSlotNext = TForecastNext = 0;
 	TEventNext = Rng.FRandRange(22, 32);
@@ -160,6 +161,13 @@ void ASwarmManager::ResetScenario()
 	// --- 机队规模（界面 / API 可设置）：子群数与机型配比随规模自动确定 ---
 	const int32 N = FleetSize;
 	ComputeComposition(N, NumGroups, NumSurvey, NumDelivery, NumRelay, NumSupport);
+	if (GroupOverride > 0)
+	{
+		NumGroups = FMath::Min(GroupOverride, N);
+		NumSurvey = FMath::Max(NumSurvey, NumGroups); NumDelivery = FMath::Max(NumDelivery, NumGroups);
+		while (NumSurvey + NumDelivery + NumRelay > N && NumRelay > 0) NumRelay--;
+		NumSupport = FMath::Max(0, N - NumSurvey - NumDelivery - NumRelay);
+	}
 	const int32 ActiveSites = FMath::Clamp(FMath::RoundToInt(N * 10 / 48.0) + 2, 3, 10);
 
 	// --- 任务点：随机 4 个作为后续"时变任务" ---
@@ -438,6 +446,11 @@ void ASwarmManager::Tick(float DeltaSeconds)
 void ASwarmManager::Step()
 {
 	SimTime += Dt;
+	while (ScheduledEvents.Num() && SimTime >= ScheduledEvents[0].Key)
+	{
+		const EInject K = ScheduledEvents[0].Value; ScheduledEvents.RemoveAt(0);
+		FiredEventTimes.Add(SimTime); InjectEvent(K);
+	}
 
 	if (SimTime >= TCommNext) { UpdateComm(); TCommNext = SimTime + 0.2; }
 	if (SimTime >= TGossipNext) { Gossip(); TGossipNext = SimTime + 0.5; }

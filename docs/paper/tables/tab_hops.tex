@@ -1,0 +1,11 @@
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+ & & & \multicolumn{2}{c}{edge AUC} & \multicolumn{3}{c}{median error ($d^\star$)} & \multicolumn{3}{c}{within $d^\star$}\\
+\cmidrule(lr){4-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}
+$N$ & anchors & beyond 1 hop & exact & jitter & centroid & roster & jitter & centroid & roster & jitter\\
+\midrule
+12 & 5.2 & 0.43 & 0.64 & 0.60 & 2.7 & 2.9 & 3.8 & 0.06 & 0.12 & 0.06\\
+24 & 8.5 & 0.37 & 0.76 & 0.73 & 3.4 & 3.2 & 4.2 & 0.04 & 0.15 & 0.07\\
+48 & 14.7 & 0.53 & 0.84 & 0.80 & 4.5 & 3.9 & 4.9 & 0.03 & 0.17 & 0.08\\
+\bottomrule
+\end{tabular}

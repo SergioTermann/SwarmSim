@@ -44,6 +44,10 @@ public:
 	// ---- 交互 ----
 	enum class EInject : uint8 { Storm, Interference, ActuatorFault, CommFault, NewSite, Random, CompoundFault };
 	void InjectEvent(EInject Kind, const FVector* AtMeters = nullptr);
+	// 确定性事件调度：在仿真时刻到达后的第一个物理步注入（与墙钟无关，可逐回合复现）
+	TArray<TPair<double, EInject>> ScheduledEvents;
+	int32 GroupOverride = 0; // >0：子群数覆盖（结构不同的任务模板）
+	TArray<double> FiredEventTimes;
 	void SelectNext(int32 Dir);
 	void SelectGroupNext();
 	void SelectUav(int32 Index);
@@ -55,7 +59,7 @@ public:
 	int32 NumGroups = 2, NumSurvey = 2, NumDelivery = 2, NumRelay = 1, NumSupport = 1;
 	void SetFleetSize(int32 N, bool bResetNow);
 	static constexpr int32 MinFleet = 2;
-	static constexpr int32 MaxFleet = 48;
+	static constexpr int32 MaxFleet = 128; // 估计器位图按 128 位实现
 	static void ComputeComposition(int32 N, int32& Groups, int32& Survey, int32& Exec, int32& Relay, int32& Support);
 	int32 PilotedUav() const { return Uavs.IndexOfByPredicate([](const FUavSim& U) { return U.Control == EControl::Manual; }); }
 

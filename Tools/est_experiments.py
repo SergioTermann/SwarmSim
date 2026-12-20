@@ -85,11 +85,13 @@ def cmd_run(a):
             tag, comm, events = cnd[:3]
             loss = cnd[3] if len(cnd) > 3 else 0
             sfx = (f"r{a.range_scale:g}" if a.range_scale != 1 else "") + (f"p{a.size_ber:g}" if a.size_ber > 0 else "") \
-                + (f"m{a.mac_rate:g}u{a.mac_mtu}" if a.mac_rate > 0 else "")
+                + (f"m{a.mac_rate:g}u{a.mac_mtu}" if a.mac_rate > 0 else "") + (f"G{a.groups}" if a.groups > 0 else "")
             name = f"{tag}{sfx}_n{n}_s{seed}"
             if not a.force and os.path.exists(os.path.join(out, name + "_meta.json")):
                 continue
             t0 = time.time()
+            if a.groups > 0 or a.sched:
+                s.call("set_groups", value=a.groups)
             s.call("reset", n=n, seed=seed)
             s.call("set_comm_scale", value=comm)
             s.call("set_loss_model", model=loss)
@@ -101,20 +103,27 @@ def cmd_run(a):
             s.call("est_log", dir=out, tag=name)
             s.set_time_scale(a.time_scale)
             fired, pending = [], sorted(events)
+            if a.sched:
+                # 确定性调度：事件在仿真内到达预定时刻后的第一个物理步注入（与墙钟无关）
+                for te, ty in pending:
+                    s.call("schedule_event", type=ty, t=te)
             while True:
                 st = s.call("get_estimates")["sim_time"]
-                while pending and st >= pending[0][0]:
+                while not a.sched and pending and st >= pending[0][0]:
                     te, ty = pending.pop(0)
                     s.call("inject_event", type=ty)
                     fired.append({"t": st, "scheduled": te, "type": ty})
                 if st >= a.dur:
                     break
                 time.sleep(0.02)
+            if a.sched:
+                ft = s.call("fired_events")
+                fired = [{"t": t, "scheduled": te, "type": ty} for t, (te, ty) in zip(ft, pending)]
             s.call("est_log", stop=True)
             s.set_time_scale(1)
             meta = dict(tag=name, cond=tag + sfx, base_cond=tag, range_scale=a.range_scale, size_ber=a.size_ber,
                         mac_rate=a.mac_rate, mac_mtu=a.mac_mtu, mac_hdr=a.mac_hdr,
-                        n=n, seed=seed, comm=comm, loss=loss, dur=a.dur, events=fired,
+                        n=n, seed=seed, comm=comm, loss=loss, groups=a.groups, dur=a.dur, events=fired,
                         calibrated=bool(calib), wall_s=round(time.time() - t0, 1))
             if a.gzip:
                 for suf in ("_summary.csv", "_nodes.csv", "_mnodes.csv", "_geo.csv", "_edges.csv", "_leak.csv"):
@@ -468,6 +477,8 @@ def main():
     r.add_argument("--dur", type=float, default=600)
     r.add_argument("--time-scale", type=float, default=32)
     r.add_argument("--gzip", action="store_true", help="每回合结束后压缩 CSV 日志")
+    r.add_argument("--groups", type=int, default=0, help="子群数覆盖（0：按规模自动）")
+    r.add_argument("--sched", action="store_true", help="事件由仿真内按仿真时刻确定性注入（schedule_event）")
     r.add_argument("--calib", default="")
     r.add_argument("--out", default="exp/runs")
     r.add_argument("--force", action="store_true")

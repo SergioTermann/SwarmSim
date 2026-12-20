@@ -443,6 +443,32 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		return Ok(MakeShared<FJsonValueArray>(A));
 	}
 
+	if (M == TEXT("schedule_event"))
+	{
+		const FString Ty = P->GetStringField(TEXT("type"));
+		EInject K;
+		if (Ty == TEXT("airflow") || Ty == TEXT("storm")) K = EInject::Storm;
+		else if (Ty == TEXT("interference")) K = EInject::Interference;
+		else if (Ty == TEXT("actuator_fault")) K = EInject::ActuatorFault;
+		else if (Ty == TEXT("comm_fault")) K = EInject::CommFault;
+		else if (Ty == TEXT("new_task")) K = EInject::NewSite;
+		else if (Ty == TEXT("random")) K = EInject::Random;
+		else if (Ty == TEXT("compound_fault")) K = EInject::CompoundFault;
+		else return Fail(TEXT("unknown event type"));
+		const double Te = GetNum(P, TEXT("t"), 0);
+		int32 At = ScheduledEvents.Num();
+		for (int32 k = 0; k < ScheduledEvents.Num(); ++k) if (ScheduledEvents[k].Key > Te) { At = k; break; }
+		ScheduledEvents.Insert(TPair<double, EInject>(Te, K), At);
+		return OkTrue();
+	}
+
+	if (M == TEXT("fired_events"))
+	{
+		TArray<TSharedPtr<FJsonValue>> A;
+		for (double t : FiredEventTimes) A.Add(MakeShared<FJsonValueNumber>(t));
+		return Ok(MakeShared<FJsonValueArray>(A));
+	}
+
 	if (M == TEXT("inject_event"))
 	{
 		const FString Ty = P->GetStringField(TEXT("type"));
@@ -483,6 +509,12 @@ FString ASwarmManager::HandleApi(const FString& Line)
 		EstBank.GeBad = FMath::Clamp((float)GetNum(P, TEXT("bad"), 0.1), 0.f, 1.f);
 		return Ok(Num(EstBank.LossModel));
 	}
+	if (M == TEXT("set_groups"))
+	{
+		GroupOverride = FMath::Clamp((int32)GetNum(P, TEXT("value"), 0), 0, 8); // 子群数（0：按规模自动），下一次重置生效
+		return Ok(Num(GroupOverride));
+	}
+
 	if (M == TEXT("set_range_scale"))
 	{
 		CommRangeScale = FMath::Clamp(GetNum(P, TEXT("value"), 1), 0.2, 3.0); // UAV 间通信半径倍率（影响集群行为与估计器）
