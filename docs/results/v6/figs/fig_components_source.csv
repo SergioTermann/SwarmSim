@@ -1,0 +1,16 @@
+component,family,method,episode_mae
+Motion,AMDE,AMDE,0.15279
+Motion,Flooding,Flood-k15-d60,0.10044
+Motion,FODAC,FODAC,0.34236
+Space,AMDE,AMDE,0.09237
+Space,Flooding,Flood-k15-d60,0.08330
+Space,FODAC,FODAC,0.13965
+Safety,AMDE,AMDE,0.08226
+Safety,Flooding,Flood-k15-d60,0.06173
+Safety,FODAC,FODAC,0.08238
+Topology,AMDE,AMDE,0.09257
+Topology,Flooding,Flood-k15-d60,0.05606
+Topology,FODAC,FODAC,0.09257
+Task,AMDE,AMDE,0.02984
+Task,Flooding,Flood-k15-d60,0.02984
+Task,FODAC,FODAC,0.02984

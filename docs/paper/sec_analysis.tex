@@ -1,5 +1,5 @@
 % sec_analysis.tex -- Analysis section, \input after Section~\ref{sec:method}.
-% Full proofs: supp_proofs.tex (Section S-I of the supplementary material).
+% Full proofs: app_proofs.tex (Appendix).
 \makeatletter
 \@ifundefined{theorem}{\newtheorem{theorem}{Theorem}}{}
 \@ifundefined{corollary}{\newtheorem{corollary}{Corollary}}{}
@@ -9,7 +9,7 @@
 
 \section{Analysis}\label{sec:analysis}
 
-Proposition~\ref{prop:exact} concerns a static, lossless network. This section analyzes the additive layer and the source-fresh records when that idealization fails. Each result states which parts hold without assumptions on the network, and each identifies quantities that are logged in the experiments, so that the bounds can be checked in Section~\ref{sec:resid}. All proofs are given in Section~\ref{S-sec:supp_proofs} of the supplementary material.
+Proposition~\ref{prop:exact} concerns a static, lossless network. This section analyzes the additive layer and the source-fresh records when that idealization fails. Each result states which parts hold without assumptions on the network, and each identifies quantities that are logged in the experiments, so that the bounds can be checked in Section~\ref{sec:resid}. All proofs are given in the Appendix.
 
 \emph{Model.} Rounds are indexed by $k$, $t_k=kT_c$, and $y_i(k)$ is the mass vector of $i$ after round $k$, with $y_i(0)=0$. Channel $q$ of the injection is $u_i^{[q]}(k)=\chi_i(k)\xi_i^{[q]}(k)$; the indicator channel $[c]$ injects $\chi_i(k)$ and the time channel injects $\chi_i(k)t_k$. The estimate is $\hat x_i^{[q]}(k)=y_i^{[q]}(k)/y_i^{[c]}(k)$, and the target is $\bar x^{[q]}(k)=\frac1n\sum_{j\in\mathcal A(k)}\xi_j^{[q]}(k)$. Let $\mathcal P$ be the set of nodes that mix (airborne vehicles and the ground station), $n_r=|\mathcal P|$. A share $\delta_j(t)$ is \emph{credited} to $i$ when it enters $y_i$ through \eqref{eq:recv}, in round $t$ or later through the running-sum difference.
 
@@ -25,7 +25,7 @@ Each share $\delta_j(t)$ is credited only to vehicles $i\in\mathcal N_j(t)$, at 
 $|\xi_j^{[q]}(t)-\xi_j^{[q]}(t')|\le V_q|t-t'|$ for every source $j$, channel $q$, and times $t,t'$.
 \end{assumption}
 
-Assumption~\ref{as:credit} is where the running sums enter: if a link fails in at most $D$ consecutive rounds, the difference $\sigma_j-\rho_{ij}$ credits every share within $D$ rounds~\cite{hadjicostis2016robust}, whereas plain push-sum would lose these shares. Shares that are never credited, e.g., after a lost first contact or when a vehicle leaves, are allowed. The implementation keeps $\rho_{ij}$ for $30$\,s after a link leaves the neighbor relation, so a sender that returns within that time is credited with shares it addressed to other neighbors meanwhile; this duplicates mass in all channels alike and preserves (a) and (b) of Theorem~\ref{thm:leaky} below, but violates Assumption~\ref{as:credit} in those rounds (Section~\ref{S-sec:s_impl}).
+Assumption~\ref{as:credit} is where the running sums enter: if a link fails in at most $D$ consecutive rounds, the difference $\sigma_j-\rho_{ij}$ credits every share within $D$ rounds~\cite{hadjicostis2016robust}, whereas plain push-sum would lose these shares. Shares that are never credited, e.g., after a lost first contact or when a vehicle leaves, are allowed. The implementation keeps $\rho_{ij}$ for $30$\,s after a link leaves the neighbor relation; the resulting duplicated shares enter all channels alike, so (a) and (b) of Theorem~\ref{thm:leaky} still hold, but (c) does not cover those rounds.
 
 \begin{theorem}[Leaky running-sum push-sum]\label{thm:leaky}
 Let vehicle $i$ be counted in round $k$.
@@ -38,8 +38,9 @@ The logged age is the mean lag of these weights: $\hat a_i(k)=T_c\bar A_i(k)$, $
 \item[(b)] \emph{Lag and allocation.} Let $\tilde\pi_{ij}(k)=\sum_t\omega_{ij}(k,t)$ be the total weight of source $j$ and $\mathbf 1_{\mathcal A}/n$ the uniform weights on $\mathcal A(k)$. Under Assumption~\ref{as:lip},
 \begin{equation}
 \begin{aligned}
-\big|\hat x_i^{[q]}(k)-\bar x^{[q]}(k)\big|\le{}&V_q\,\hat a_i(k)+\tfrac12\osc_j\xi_j^{[q]}(k)\,\big\|\tilde\pi_i(k)-\tfrac1n\mathbf 1_{\mathcal A}\big\|_1\\
-&+\textstyle\sum_{j\notin\mathcal A(k)}\tilde\pi_{ij}(k)\max_{t\le k}\big|\xi_j^{[q]}(t)-\bar x^{[q]}(k)\big|,
+&\big|\hat x_i^{[q]}(k)-\bar x^{[q]}(k)\big|\le V_q\,\hat a_i(k)\\
+&\quad+\tfrac12\osc_j\xi_j^{[q]}(k)\,\big\|\tilde\pi_i(k)-\tfrac1n\mathbf 1_{\mathcal A}\big\|_1\\
+&\quad+\textstyle\sum_{j\notin\mathcal A(k)}\tilde\pi_{ij}(k)\max_{t\le k}\big|\xi_j^{[q]}(t)-\bar x^{[q]}(k)\big|,
 \end{aligned}\label{eq:decompbound}
 \end{equation}
 where $\osc_j$ is the range of the current inputs over $\mathcal A(k)$. The last term vanishes if no source has left $\mathcal A$.
@@ -61,7 +62,7 @@ Assumption~\ref{as:credit} is a pathwise condition. Under random loss it holds w
 Suppose that the neighbor relation does not change during the $K$ rounds, that each transmission over a link is delivered independently with probability at least $\pi_{\mathrm{lo}}>0$, and that no first contact or discard of $\rho_{ij}$ occurs. Then, over $K$ rounds and at most $E$ directed links, Assumption~\ref{as:credit} and hence Theorem~\ref{thm:leaky}(c) hold with probability at least $1-\delta$ for $D=\big\lceil\ln(KE/\delta)/\ln(1/(1-\pi_{\mathrm{lo}}))\big\rceil-1$.
 \end{corollary}
 
-The bound \eqref{eq:decompbound} separates a \emph{lag} term, whose factor $\hat a_i$ every vehicle already computes as the second entry of its feature vector \eqref{eq:feat}, from an \emph{allocation} term, which measures how far the source weights are from uniform, and a residual term of departed sources, which Corollary~\ref{cor:depart} bounds by the logged age. By (c), the lag scales like $1/\gamma_{\mathrm{lo}}$ times the crediting delay; $(1-\gamma)/\gamma$ is $16$\,s at $\gamma_{\min}=0.03$ and $1.2$\,s at $\gamma_{\max}=0.3$. Under joint connectivity, lossless links, and a constant rate, the allocation term decays to a floor of order $\gamma$ times a mixing constant (Proposition~\ref{S-prop:s_mix} in the supplementary material), so event-triggered forgetting uses a large $\gamma$ only while the inputs change quickly. These constants are worst-case, but both terms are measurable in simulation: $\hat a_i$ is logged, and $\tilde\pi_i$ is obtained exactly from one diagnostic indicator channel per source. Under random loss (Corollary~\ref{cor:random}), the delivery probabilities of weak links make $D$ large, so that (c) is then a qualitative statement.
+The bound \eqref{eq:decompbound} separates a \emph{lag} term, whose factor $\hat a_i$ every vehicle already computes as the second entry of its feature vector \eqref{eq:feat}, from an \emph{allocation} term, which measures how far the source weights are from uniform, and a residual term of departed sources, which Corollary~\ref{cor:depart} bounds by the logged age. By (c), the lag scales like $1/\gamma_{\mathrm{lo}}$ times the crediting delay; $(1-\gamma)/\gamma$ is $16$\,s at $\gamma_{\min}=0.03$ and $1.2$\,s at $\gamma_{\max}=0.3$. A larger $\gamma$ shortens the lag but weights nearby sources more heavily, so event-triggered forgetting uses a large $\gamma$ only while the inputs change quickly. These constants are worst-case, but both terms are measurable in simulation: $\hat a_i$ is logged, and $\tilde\pi_i$ is obtained exactly from one diagnostic indicator channel per source. Under random loss (Corollary~\ref{cor:random}), the delivery probabilities of weak links make $D$ large, so that (c) is then a qualitative statement.
 
 \emph{Partition.} Corollary~\ref{cor:depart} also governs partition, which Assumption~\ref{as:conn} excludes. After a split at round $k_0$, the weight of every vehicle on the other side decays like $(1-\gamma)^{k-k_0}$, and the allocation term of \eqref{eq:decompbound} grows toward $\osc_j\xi_j^{[q]}\,(1-n_c/n)$, the value for an average over the own component of size $n_c$. No aggregate-only estimator can deliver the current inputs of an unreachable vehicle, but forgetting more slowly keeps its last contribution, at the price of a larger lag for that contribution. This motivates the partition-aware forgetting of Section~\ref{sec:add}, a heuristic: the analysis does not show that it minimizes the allocation term. For the observable target the preference is reversed. Measured against the mean of the own component, the weight that the estimate still gives to the unreachable vehicles is itself the error, and by Corollary~\ref{cor:depart} it decays like $(1-\gamma_{\mathrm{lo}})^{\lfloor(k-k_0)/(D+1)\rfloor}$, so faster forgetting after a split (AMDE-C) shortens this transient, at the price of the larger allocation floor within the component that a larger $\gamma$ causes. The two targets thus call for opposite uses of the same reach fraction, and no single forgetting rate is best for both.
 
@@ -72,8 +73,6 @@ Let $\mathcal U$ be a set of vehicles that are not observable at $i$ over $(k_0,
 \end{proposition}
 
 The bound applies to full-state flooding as well: after a split, an estimator can be accurate for the unreachable vehicles only through a prior on their motion, such as Flooding's assumption that a vehicle keeps its last state for up to $60$\,s. The experiments therefore report, besides the global target, the \emph{observable target} $\Phi^{(i)}_m$, which evaluates the motion, space, and safety components over the counted vehicles in $i$'s current connected component; topology and task keep their global definitions, because both are defined relative to the whole fleet.
-
-\emph{Trajectory parameters.} The lag term is caused by injecting positions that are already old on arrival. If each vehicle instead injects the parameters of its current constant-velocity trajectory (an anchored position, the velocity, and three second moments), the receiver can evaluate the trajectory at its own time. Theorem~\ref{S-thm:traj} in the supplementary material shows that the position lag then falls from $v_{\max}\hat a_i$ to at most $\tfrac12a_{\max}T_c^2\,\mathbb E_\omega[A^2]$, where $A$ is the lag under the weights of \eqref{eq:convex}, vanishes for constant velocities, and is never more than twice the first-order bound; the radius of gyration satisfies the analogous bound. The gain requires the effective age to be short compared with the time $v_{\max}/a_{\max}$ over which velocities change, and trajectory parameters remove neither allocation error nor the lag of the velocity mean.
 
 \emph{Source-fresh records.} For UAV $u$ and source $s$, let $H_u^s(t)$ be the latest heartbeat time of $s$ in the roster of $u$ after the merge of round $t$, and $\Delta_{us}(t)=t-H_u^s(t)$ its age.
 

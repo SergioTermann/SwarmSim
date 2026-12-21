@@ -1,0 +1,47 @@
+% ============================================================================
+% app_proofs.tex -- Appendix: proofs of Proposition 2 and of the results in sec_analysis.tex.
+% \input inside \appendices of main.tex. Uses IEEEproof.
+% ============================================================================
+\makeatletter
+\@ifundefined{theorem}{\newtheorem{theorem}{Theorem}}{}
+\@ifundefined{osc}{\DeclareRobustCommand{\osc}{\operatorname{osc}}}{}
+\makeatother
+
+\section{Proofs}\label{sec:supp_proofs}
+
+\begin{IEEEproof}[Proof of Proposition~\ref{prop:exact}]\label{sec:app_exact}
+(a) With static links, full delivery, and constant $\gamma$, \eqref{eq:leak}--\eqref{eq:recv} reduce to $y(k+1)=P((1-\gamma)y(k)+\gamma\xi)$ with a column-stochastic, primitive $P$, so $y(k)\to\gamma\sum_{t\ge0}(1-\gamma)^tP^{t+1}\xi$. Each ratio is a ratio of two such Abel means; since $P^t\to\pi\mathbf 1^\top$, both approach $\pi_i\mathbf 1^\top\xi$ as $\gamma\to0$. For $\gamma=0$ and $y_i(0)=\xi_i$, push-sum converges to $\bar u$~\cite{kempe2003gossip}. (b) Min- and last-writer-wins merging reach every node within the diameter, after which the minimum, the membership, and the giant-component size are exact; link-state rows are flooded alike, and inverse iteration on the assembled graph returns $\lambda_2$ up to the quantization of the qualities. $d_i$ is exact when the nearest neighbor is sensed, and the task ratio once all demands are known. The maps in \eqref{eq:decomp} and \eqref{eq:sci} are continuous where $\bar s>0$ and $\Phi_m>\epsilon$.
+\end{IEEEproof}
+
+\emph{Linear representation.} In round $k$, vehicle $j$ forms $z_j(k)=(1-\gamma_j(k))y_j(k-1)+\gamma_j(k)u_j(k)$, keeps the share $\delta_j(k)=z_j(k)/(|\mathcal N_j(k)|+1)$, and a receiver adds $\sigma_j-\rho_{ij}$, i.e., all shares of $j$ since its last reception. The leak rates, neighbor sets, receptions, and discards form a \emph{coefficient history} that does not depend on any channel value. By induction on $k$, every channel therefore satisfies
+\begin{equation}
+y^{[q]}(k)=\textstyle\sum_{t=1}^{k}M(k,t)\,\Gamma(t)\,u^{[q]}(t),\qquad\Gamma(t)=\mathrm{diag}(\gamma_j(t)),\label{eq:s_rep}
+\end{equation}
+where $M_{ij}(k,t)\ge0$ is a sum over \emph{credit paths} from $j$ in round $t$ to $i$ in round $k$, each weighted by its split factors and by $1-\gamma_l(r)$ for every round $r$ at whose start the mass is held in some $y_l$; mass in transit in an uncredited difference is not leaked.
+
+\begin{IEEEproof}[Proof of Theorem~\ref{thm:leaky}]
+(a) By \eqref{eq:s_rep}, $y_i^{[q]}(k)=\sum_{t,j}M_{ij}(k,t)\gamma_j(t)\chi_j(t)\xi_j^{[q]}(t)$, and $y_i^{[c]}(k)$ is the same sum without $\xi_j^{[q]}$; it is at least $\gamma_i(k)/(|\mathcal N_i|+1)>0$ for a counted $i$. Hence $\omega_{ij}(k,t)=M_{ij}(k,t)\gamma_j(t)\chi_j(t)/y_i^{[c]}(k)$ are channel-independent convex weights, nonzero only along credit paths, and the time channel gives $\hat a_i(k)=\sum_{t,j}\omega_{ij}(k,t)(t_k-t_t)$.
+
+(b) Splitting the sources into $\mathcal A(k)$ and its complement, $\hat x_i-\bar x$ is the sum of a lag term $\sum_{t,j\in\mathcal A}\omega_{ij}(\xi_j(t)-\xi_j(t_k))$, bounded by $V_q\hat a_i$ under Assumption~\ref{as:lip}, a residual over $j\notin\mathcal A$, and the allocation term $\sum_{j\in\mathcal A}a_j(\xi_j(t_k)-\bar x)$ with $a_j=\tilde\pi_{ij}-\frac1n$. Since $\sum_{j\in\mathcal A}a_j=-r$ with $r=\sum_{j\notin\mathcal A}\tilde\pi_{ij}$, centering at the midrange $\mu$ of the current inputs bounds the allocation term by $\frac12\osc_j\xi_j(t_k)\|\tilde\pi_i-\frac1n\mathbf 1_{\mathcal A}\|_1$.
+
+(c) Let $P(k,t)$ be $M(k,t)$ with every leak factor set to one. Under Assumption~\ref{as:credit}, a unit of mass is split into shares of total one, each credited at most once, so $\sum_iP_{ij}\le1$; and a share is in transit for at most $D$ rounds, so every credit path over $k-t$ rounds contains at least $\lfloor(k-t)/(D+1)\rfloor$ leaked rounds. Thus $M_{ij}(k,t)\le(1-\gamma_{\mathrm{lo}})^{\lfloor(k-t)/(D+1)\rfloor}P_{ij}(k,t)$, and with $\gamma_j\le\gamma_{\mathrm{hi}}$ and $y_i^{[c]}\ge\gamma_{\mathrm{lo}}/(|\mathcal N_i|+1)$,
+\[
+\begin{aligned}
+\Omega_i(k;m)&\le\frac{(|\mathcal N_i|+1)\,n\,\gamma_{\mathrm{hi}}}{\gamma_{\mathrm{lo}}}\sum_{s\ge m}(1-\gamma_{\mathrm{lo}})^{\lfloor s/(D+1)\rfloor}\\
+&\le Z_i(1-\gamma_{\mathrm{lo}})^{\lfloor m/(D+1)\rfloor}.
+\end{aligned}
+\]
+Summing $\bar A_i=\sum_{m\ge1}\Omega_i(k;m)$, with $\Omega_i\le1$ up to $M_0=(D+1)\lceil\ln Z_i/\gamma_{\mathrm{lo}}\rceil$ and the geometric tail beyond, gives $\bar A_i\le M_0+(D+1)/\gamma_{\mathrm{lo}}\le\Lambda_i$.
+\end{IEEEproof}
+
+\begin{IEEEproof}[Proof of Corollaries~\ref{cor:depart} and~\ref{cor:random}]
+If $j$ stops injecting or no credit path leads from $j$ after $k_0$ to $i$, then $\omega_{ij}(k,t)=0$ for $t>k_0$, so $\tilde\pi_{ij}(k)\le\Omega_i(k;k-k_0)$, which Markov's inequality bounds by $\bar A_i/(k-k_0)$ and \eqref{eq:tail} geometrically. For Corollary~\ref{cor:random}, a share is credited at the next delivery on its link, because the running-sum difference carries it; it misses $D+1$ consecutive rounds with probability at most $(1-\pi_{\mathrm{lo}})^{D+1}$, and a union bound over $K$ rounds and $E$ links gives the claim.
+\end{IEEEproof}
+
+\begin{IEEEproof}[Proof of Proposition~\ref{prop:unobs}]
+(a) With the seed fixed, a vehicle's state after round $r$ is a function of its previous state, its sensor readings, and the packets it received. Let $\mathcal O_r$ be the vehicles from which a time-respecting path within $(r,k]$ leads to $i$; by assumption $\mathcal O_r\cap\mathcal U=\emptyset$ for $r\ge k_0$, and every sender or sensing contact of a vehicle of $\mathcal O_r$ in round $r$ lies in $\mathcal O_{r-1}$. Induction over $r=k_0,\dots,k$ shows that the states of $\mathcal O_r$ coincide in both executions, and $i\in\mathcal O_k$. (b) follows from the triangle inequality. (c) Turning $\mathcal U$ by $\pm\theta$ at constant speed yields global polarization $g(\phi\mp\theta)$, and $g$ decreases on $[0,\pi]$.
+\end{IEEEproof}
+
+\begin{IEEEproof}[Proof of Proposition~\ref{prop:fresh}]
+A record $(d,s,t_0)$ is valid at $u$ in round $t$ if $t-t_0\le\TTL_u(t)$ and $t_0\ge H_u^s(t)-\tau_{\mathrm{src}}$. In each round, $u$ refreshes its own record and heartbeat, merges the received rosters by maximum heartbeat, merges valid received records (the newer one for the same source, otherwise the smaller value), and falls back to its own current record if the held one is invalid. (a) The held record is therefore valid or the own current record, which is valid. (b) Source $s$ refreshes its heartbeat every round; along the path, the heartbeat age grows by at most $1+D$ rounds per link, so $\Delta_{us}\le(h_s(D+1)-1)T_c$. (c) An old value is held only in a record with $t_0<t_1$, and (a) bounds $t-t_0$. Under pure minimum merging, a smallest record is kept by every holder until its TTL expires, and the source re-acquires it from its neighbors, so the bound $\TTL_u$ is attained. (d) Every held value is a primitive $d_s(t_0)$ with $t-t_0\le\ell_u(t)$, so $\hat\Phi_{u,3}>0$ once all primitives in that window exceed $d_0$.
+\end{IEEEproof}
