@@ -45,6 +45,12 @@ public:
 	int32 AutoStep = 0;
 	void TickAutoShot(float Dt);
 
+	// 启动封面：平台名称与功能简介；回车 / 空格 / 点击进入实验设置，Esc 直接进入仿真，外部 API 调用时自动收起
+	bool bCoverOpen = false;
+	double CoverT0 = 0; // 封面打开时的 RealTime，用于入场动画
+	void OpenCover();
+	void CloseCover(bool bToSetup);
+
 	// 实验设置面板（机队规模）与界面按钮
 	bool bSetupOpen = false;
 	bool bSetupFirst = true;

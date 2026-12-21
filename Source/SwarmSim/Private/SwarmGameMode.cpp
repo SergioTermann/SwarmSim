@@ -177,8 +177,13 @@ void ASwarmPlayerController::PlayerTick(float Dt)
 	if (Manager->PendingCamMode >= 1 && Manager->PendingCamMode <= 8) { Cam(Manager->PendingCamMode); Manager->PendingCamMode = -1; }
 
 	// 启动时弹出实验设置；外部 API 一旦开始调用则自动收起，避免遮挡
-	if (bSetupPending) { bSetupPending = false; if (!bAutoShot) OpenSetup(); }
+	if (bSetupPending)
+	{
+		bSetupPending = false;
+		if (!bAutoShot) { if (FParse::Param(FCommandLine::Get(), TEXT("nocover"))) OpenSetup(); else OpenCover(); }
+	}
 	static int32 LastApiCalls = 0;
+	if (bCoverOpen && Manager->ApiCalls != LastApiCalls) CloseCover(false);
 	if (bSetupOpen && bSetupFirst && Manager->ApiCalls != LastApiCalls) CloseSetup(false);
 	LastApiCalls = Manager->ApiCalls;
 
@@ -240,7 +245,7 @@ void ASwarmPlayerController::Cam8() { Cam(8); }
 void ASwarmPlayerController::NextUav() { if (Manager && PilotIndex() < 0) { Manager->SelectNext(1); Say(FString::Printf(TEXT("选中 %s"), *Manager->UavName(Manager->Selected))); } }
 void ASwarmPlayerController::PrevUav() { if (Manager && PilotIndex() < 0) { Manager->SelectNext(-1); Say(FString::Printf(TEXT("选中 %s"), *Manager->UavName(Manager->Selected))); } }
 void ASwarmPlayerController::NextGroup() { if (Manager) { Manager->SelectGroupNext(); Say(FString::Printf(TEXT("关注 %s"), *Manager->Groups[Manager->SelectedGroup].Name)); } }
-void ASwarmPlayerController::TogglePause() { if (Manager) { Manager->bPaused = !Manager->bPaused; Say(Manager->bPaused ? TEXT("仿真暂停") : TEXT("仿真继续")); } }
+void ASwarmPlayerController::TogglePause() { if (bCoverOpen) { CloseCover(true); return; } if (Manager) { Manager->bPaused = !Manager->bPaused; Say(Manager->bPaused ? TEXT("仿真暂停") : TEXT("仿真继续")); } }
 void ASwarmPlayerController::Faster() { if (Manager) { Manager->SetTimeScale(Manager->TimeScale * 2); Say(FString::Printf(TEXT("时间倍率 ×%g"), Manager->TimeScale)); } }
 void ASwarmPlayerController::Slower() { if (Manager) { Manager->SetTimeScale(Manager->TimeScale * 0.5f); Say(FString::Printf(TEXT("时间倍率 ×%g"), Manager->TimeScale)); } }
 void ASwarmPlayerController::ToggleLinks() { if (Manager) { Manager->bShowLinks = !Manager->bShowLinks; Say(Manager->bShowLinks ? TEXT("显示通信拓扑") : TEXT("隐藏通信拓扑")); } }
@@ -288,12 +293,27 @@ void ASwarmPlayerController::WheelUp() { if (ASwarmCameraPawn* C = GetCam()) C->
 void ASwarmPlayerController::WheelDown() { if (ASwarmCameraPawn* C = GetCam()) C->Zoom(-1); }
 void ASwarmPlayerController::Quit()
 {
+	if (bCoverOpen) { CloseCover(false); return; }
 	if (bSetupOpen) { CloseSetup(false); return; }
 	if (bShowHelp) { bShowHelp = false; return; }
 	ConsoleCommand(TEXT("quit"));
 }
 
 int32 ASwarmPlayerController::PilotIndex() const { return Manager ? Manager->PilotedUav() : -1; }
+
+void ASwarmPlayerController::OpenCover()
+{
+	if (!Manager || bCoverOpen) return;
+	bCoverOpen = true;
+	CoverT0 = RealTime;
+}
+
+void ASwarmPlayerController::CloseCover(bool bToSetup)
+{
+	if (!bCoverOpen) return;
+	bCoverOpen = false;
+	if (bToSetup) OpenSetup(); else bSetupFirst = false;
+}
 
 void ASwarmPlayerController::OpenSetup()
 {
@@ -315,8 +335,8 @@ void ASwarmPlayerController::CloseSetup(bool bApply)
 	}
 }
 
-void ASwarmPlayerController::ToggleSetupKey() { if (bSetupOpen) CloseSetup(false); else OpenSetup(); }
-void ASwarmPlayerController::EnterKey() { if (bSetupOpen) CloseSetup(true); }
+void ASwarmPlayerController::ToggleSetupKey() { if (bCoverOpen) { CloseCover(true); return; } if (bSetupOpen) CloseSetup(false); else OpenSetup(); }
+void ASwarmPlayerController::EnterKey() { if (bCoverOpen) CloseCover(true); else if (bSetupOpen) CloseSetup(true); }
 
 void ASwarmPlayerController::HandleButton(int32 Action)
 {
@@ -328,6 +348,8 @@ void ASwarmPlayerController::HandleButton(int32 Action)
 	case SwarmButton::Plus: SetupN = FMath::Min(ASwarmManager::MaxFleet, SetupN + 1); break;
 	case SwarmButton::Start: CloseSetup(true); break;
 	case SwarmButton::Cancel: CloseSetup(false); break;
+	case SwarmButton::CoverStart: CloseCover(true); break;
+	case SwarmButton::CoverSkip: CloseCover(false); break;
 	case SwarmButton::Pilot: TogglePilot(); break;
 	case SwarmButton::Release: ReleaseApi(); break;
 	default: break;
@@ -370,6 +392,7 @@ void ASwarmPlayerController::Click()
 		const int32 A = Hud->HitButton(FVector2D(X, Y));
 		if (A != SwarmButton::None) { HandleButton(A); return; }
 	}
+	if (bCoverOpen) { CloseCover(true); return; } // 封面上点击任意位置即进入实验设置
 	if (bSetupOpen) return;
 	const int32 I = Manager->PickUavAtScreen(FVector2D(X, Y), this);
 	if (I >= 0)

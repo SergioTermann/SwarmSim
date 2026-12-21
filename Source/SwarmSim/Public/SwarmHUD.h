@@ -12,7 +12,7 @@ class ASwarmPlayerController;
 /** 界面按钮动作编号（HUD 绘制时登记区域，PlayerController 点击时命中测试） */
 namespace SwarmButton
 {
-	enum : int32 { None = 0, OpenSetup, Minus, Plus, Start, Cancel, Pilot, Release, Preset = 100 };
+	enum : int32 { None = 0, OpenSetup, Minus, Plus, Start, Cancel, Pilot, Release, CoverStart, CoverSkip, Preset = 100 };
 }
 
 UCLASS()
@@ -55,6 +55,7 @@ private:
 	void DrawToasts();
 	void DrawSummary();
 	void DrawSetup();
+	void DrawCover();
 	void DrawPilotBar();
 	void DrawFleetWidget();
 	bool Button(float X, float Y, float W, float H, const FString& Label, int32 Action, bool bPrimary = false, float Size = 12.f);
