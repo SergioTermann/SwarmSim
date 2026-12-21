@@ -1,0 +1,356 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{newtxtext,newtxmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{url}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\newtheorem{assumption}{Assumption}
+\newtheorem{remark}{Remark}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\SCI}{\mathrm{SCI}}
+\newcommand{\clip}{\operatorname{clip}}
+\newcommand{\VoI}{\mathrm{VoI}}
+\newcommand{\XX}{\textbf{\color{red}XX}}
+
+\begin{document}
+
+\title{Prediction-Triggered State Dissemination With Value-of-Information Scheduling for On-Board UAV Swarm Cohesion Estimation}
+
+\author{First~Author,~\IEEEmembership{Member,~IEEE,}
+        Second~Author,
+        and~Third~Author%
+\thanks{Manuscript received XX; revised XX. (Corresponding author: XX.)}%
+\thanks{The authors are with XX.}}
+
+\markboth{IEEE Transactions on Cybernetics,~Vol.~XX, No.~XX, XX~2026}%
+{Author \MakeLowercase{\textit{et al.}}: Prediction-Triggered State Dissemination for Swarm Cohesion Estimation}
+
+\maketitle
+
+\begin{abstract}
+UAVs in partitioned swarm missions need on-board estimates of swarm cohesion, and the usual way to obtain them, flooding a table of all vehicle states, sends messages that grow with the swarm and compete for a shared channel. Most of these bytes repeat states that every receiver could already predict. This paper presents prediction-triggered flooding (PTF). Each vehicle publishes a new version of its state only when it deviates from the constant-velocity prediction that receivers make from the previous version, with a deviation measure matched to the safety component of the index. Relays forward new versions a fixed number of times in the order of their value of information, the deviation they remove at the receiver, and a vehicle that reconnects to a neighbor sends one full table. An analysis shows that the error of a received state is bounded by the triggering thresholds as long as the copy is current, regardless of its age, and grows with the version lag thereafter; the version lag on lossless links is at most the hop distance times the round period, as for flooding, and value-of-information ordering minimizes a one-round surrogate of the receiver error under a byte budget. In a frozen-design study with $208$ test episodes ($311$ in total), in which every method is tuned per target, swarm size, and channel on separate seeds, PTF is equivalent to tuned flooding on an ideal channel within $\pm0.005$ in index error while sending $39$--$68\%$ of its bytes at $12$--$48$ vehicles. At equal byte budgets of $256$ and $512$\,B it is more accurate at $24$ and $48$ vehicles in $34$--$39$ of $40$ paired episodes, and under shared-channel contention it lowers the error of flooding with its best byte budget by $0.003$--$0.004$ in $34$--$39$ of $40$ episodes. Forwarding the same news in the order of arrival instead of by value of information raises the error at $256$\,B by $0.010$--$0.012$ at $48$ vehicles, above that of byte-capped flooding.
+\end{abstract}
+
+\begin{IEEEkeywords}
+UAV swarm, distributed estimation, event-triggered communication, state dissemination, value of information, age of information, swarm cohesion.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+\IEEEPARstart{S}{mall} multirotor swarms are increasingly tasked with missions in which subgroups leave a ground station, search separate areas, and deliver payloads to sites discovered during flight. Mission logic such as regrouping, re-tasking, and returning to charge depends on how cohesive the swarm currently is, and this judgment must be made on board each vehicle, because the ground station is reachable only through a multi-hop relay chain that breaks whenever a relay degrades. Cohesion is usually summarized by a composite index built from motion coordination, spatial aggregation, collision safety, communication topology, and task progress, combined by a weighted geometric mean so that any weak component lowers the total; order parameters of this kind are used to tune and evaluate flocking of real drone swarms~\cite{vasarhelyi2018optimized,soria2021predictive}. Polarization originates in collective-motion models~\cite{vicsek1995novel}, connectivity is measured by the algebraic connectivity of the communication graph~\cite{fiedler1973algebraic}.
+
+Because the index is a nonlinear function of the states of all vehicles, an estimator either evaluates it on a replicated table of states or approximates its statistics by distributed averaging. Dynamic average consensus~\cite{spanos2005dynamic,freeman2006stability,zhu2010discrete,kia2019tutorial} and push-sum~\cite{kempe2003gossip,hadjicostis2016robust} track averages of time-varying signals, extrema follow from idempotent operations~\cite{mosk2008fast,baquero2009fast}, and algebraic connectivity can be estimated by distributed power iteration~\cite{yang2010decentralized,aragues2014distributed}. In our earlier experiments with such aggregate-only estimators, however, mixing and transport delay within large components left them less accurate than a tuned flooding reference at $48$ vehicles while sending more bytes. When relaying individual states is permitted, the replicated table is therefore the more accurate design, and the question becomes how to keep it fresh with fewer bytes on a contended channel.
+
+Flooding a state table merged by last writer wins is the simplest way to replicate it~\cite{demers1987epidemic}. Its message length grows linearly with the swarm, and on a channel shared by all vehicles long messages collide and fail, so that a byte-capped table must be sent in parts. Several lines of work bear on this problem. Event-triggered communication sends a state only when it deviates from what the receivers assume~\cite{dimarogonas2012distributed,seyboth2013event,nowzari2019event}, and send-on-delta reporting applies the same idea to sensor data~\cite{miskowicz2006send}; these schemes regulate the sender's own state toward its one-hop neighbors. Epidemic protocols relay updates by rumor mongering with a bounded number of forwards and repair losses by anti-entropy exchanges~\cite{demers1987epidemic}. The age of information quantifies freshness~\cite{kaul2012realtime,yates2021age}, scheduling policies minimize it on shared channels~\cite{kadota2018scheduling}, the version age counts how many updates a copy has missed in gossip networks~\cite{buyukates2022version}, and the age of incorrect information penalizes only the time during which a copy is wrong~\cite{maatouk2020age}.
+
+Applied to cohesion estimation, these tools leave three gaps. First, age-based scheduling treats a copy as stale as soon as it is old, but under motion prediction an old copy can be exact, and a fresh one wrong; what matters for the index is the prediction error of the copy, which no metric of the sender's age measures. Second, event-triggered schemes decide when the sender transmits but not what a relay should forward when its budget is smaller than the set of new versions it holds; byte-capped flooding forwards entries in round-robin order, regardless of how much each entry would change the receiver's estimate. Third, the triggering condition is usually a norm of the state error, whereas the index is sensitive to some state errors and not to others; the safety component, for example, depends on the nearest-neighbor distance only within a margin.
+
+This paper addresses these gaps with prediction-triggered flooding (PTF). The main contributions are as follows.
+\begin{enumerate}
+\item A dissemination protocol is designed for on-board cohesion estimation on byte-limited and contended channels. Each vehicle publishes a version of its state when the state deviates from the receivers' constant-velocity prediction, with a deviation measure for the nearest-neighbor distance that is matched to the safety component; relays forward each new version a fixed number of times, ordered by its value of information, the normalized deviation it removes at the receiver; and a vehicle that hears a neighbor again after a silence sends one full table.
+\item An analysis bounds the error of a received state by the triggering thresholds while the copy is current, independently of its age, and by a quadratic function of the version lag thereafter. On lossless links the version lag is at most the hop distance times the round period, as is the age under flooding; the component errors follow from per-vehicle bounds, the safety error being at most the distance threshold divided by the safety margin; and value-of-information ordering minimizes a one-round surrogate of the receiver error under a byte budget.
+\item A paired simulation protocol compares PTF with flooding and byte-capped flooding, each tuned per target, swarm size, and channel on separate seeds, on an ideal channel, under shared-channel contention, under size-dependent loss, and at $96$ vehicles, and ablates the scheduling order. On the ideal channel PTF is equivalent to flooding with fewer bytes, at equal budgets and under contention it is more accurate in almost every paired episode, and the gain disappears when news is forwarded in the order of arrival.
+\end{enumerate}
+
+Section~\ref{sec:problem} formulates the problem, Section~\ref{sec:method} describes PTF, Section~\ref{sec:analysis} analyzes it, Section~\ref{sec:exp} reports the experiments, and Sections~\ref{sec:disc} and~\ref{sec:concl} discuss and conclude.
+
+\section{Problem Formulation}\label{sec:problem}
+
+A fleet of $N$ UAVs and one ground station operate in a bounded arena. In every round $k$, with period $T_c$ and time $t_k=kT_c$, each airborne vehicle broadcasts one packet and receives packets from a random subset of its neighbors, and vehicle $i$ outputs an estimate $\hat\Phi_{i,m}(k)$ of each cohesion component $m$ and of the index.
+
+\emph{Swarm and network.} Let $\mathcal V=\{1,\dots,N\}$ be the mission roster, known before take-off, and $\mathcal A(k)\subseteq\mathcal V$ the airborne vehicles that have left the assembly phase, $n(k)=|\mathcal A(k)|$. Vehicle $i$ has position $p_i\in\R^3$, horizontal position $p_i^{xy}$, velocity $v_i$, and nearest-neighbor distance $d_i=\min_{j\in\mathcal A\setminus\{i\}}\|p_i-p_j\|$, which it measures with its own sensors within a sensing radius. The link quality $Q_{ij}(k)\in[0,1]$ decreases with distance and is attenuated by interference and loss of line of sight; $j$ is a neighbor of $i$ if $Q_{ij}\ge Q_{\min}$, which defines the graph $\mathcal G(k)$ that also contains the ground station. A packet from $j$ reaches $i$ with probability
+\begin{equation}
+\pi_{ij}(k)=\beta\,Q_{ij}(k)\,c_j(k)\,g_{ij}(k)\,\ell(B_j(k)),\label{eq:delivery}
+\end{equation}
+where $c_j\in\{1,0.5\}$ for cooperative and defecting vehicles, $\beta\in(0,1]$ is a global delivery scale, $g_{ij}=1$ unless burst loss is modeled, and $\ell(B)\le1$ is the probability that a packet of $B$ bytes survives the channel, which equals $1$ on an ideal channel and decreases with $B$ under size-dependent loss and contention (Section~\ref{sec:setup}).
+
+\emph{Cohesion components.} Let $\bar d$ be the mean of $d_i$ over $\mathcal A$, $R_g$ the horizontal radius of gyration, $n_{\mathrm{gc}}$ the size of the largest connected component of $\mathcal G$, and $\lambda_2$ the algebraic connectivity of the $Q$-weighted Laplacian of the UAV subgraph. The components are
+\begin{align}
+\Phi_1&=\frac{\|\sum_{i\in\mathcal A}v_i\|}{\sum_{i\in\mathcal A}\|v_i\|},\label{eq:mot}\\
+\Phi_2&=0.55\,e^{-((\bar d-d^\star)/d^\star)^2}+0.45\,e^{-\max(0,\,R_g/R_{\mathrm{ref}}(n)-1)},\label{eq:spa}\\
+\Phi_3&=\clip\!\big((\min_{i}d_i-d_0)/d_1\big),\label{eq:saf}\\
+\Phi_4&=0.55\,n_{\mathrm{gc}}/n+0.45\,\big(1-e^{-\lambda_2/\lambda_0}\big),\label{eq:top}\\
+\Phi_5&=H_{\mathrm{del}}/H_{\mathrm{dem}},\label{eq:task}
+\end{align}
+where $\clip$ clips to $[0,1]$, $R_{\mathrm{ref}}(n)=\tfrac12 d^\star\sqrt n$, $d^\star$ is the ideal spacing, $d_0$ and $d_1$ define the safety margin, $\lambda_0$ normalizes connectivity, and $H_{\mathrm{del}}$ and $H_{\mathrm{dem}}$ are the delivered payload and the total demand of all active task sites. The index is
+\begin{equation}
+\SCI=\textstyle\prod_{m=1}^{5}\max(\Phi_m,\epsilon)^{w_m},\qquad \sum_m w_m=1.\label{eq:sci}
+\end{equation}
+Task progress is estimated by a task layer that is identical for all estimators in this paper and is not discussed further.
+
+\emph{Targets.} After a partition, the states of vehicles outside $i$'s connected component cannot reach $i$, and no estimator, whatever it transmits, can bound its error with respect to $\Phi_m$ (Proposition~\ref{prop:unobs}). Besides this \emph{global target}, the estimators are therefore also scored against the \emph{observable target} $\Phi^{(i)}_m(k)$, which evaluates motion, space, and safety over the vehicles of $\mathcal A(k)$ in $i$'s current connected component; topology and task keep their global definitions, because both are defined relative to the whole fleet.
+
+\emph{Objectives.} For each target the estimator should (O1) minimize the time- and vehicle-averaged absolute error $\frac1K\sum_k\frac1{n(k)}\sum_{i\in\mathcal A(k)}|\hat\Phi_{i,m}(k)-\Phi_m(k)|$ of the index, and (O2) do so with packets whose length $B_i(k)$ does not exceed a budget $B_{\max}$, where $B_{\max}=\infty$ on an ideal channel. On a contended channel, (O1) already accounts for message length through $\ell(B)$ in \eqref{eq:delivery}. One broadcast per vehicle per round is allowed, the ground station is an ordinary relay, and the estimator does not feed back into control.
+
+\section{Method}\label{sec:method}
+
+\subsection{State Table and Readout}\label{sec:table}
+
+Every node $i$ holds a table with one record $r_{ij}=(\hat p_{ij},\hat v_{ij},\hat d_{ij},s_{ij},T_{ij})$ per roster vehicle $j$: a position, a velocity, a nearest-neighbor distance, a status $s\in\{\text{counted},\text{assembling},\text{landed}\}$ with a relay flag, and the publication time $T_{ij}$ of the version. A record occupies $18$\,B (identifier $1$, position and velocity $2\times6$, distance $2$, status $1$, time $2$, with $16$-bit quantization), a status-only record for a landed vehicle $4$\,B, and a packet header $4$\,B. Records are merged by last writer wins: a received record replaces the held one if its publication time is later.
+
+At round $k$, node $i$ predicts the state of $j$ by constant velocity over at most a horizon $K_h$,
+\begin{equation}
+\tilde p_{ij}(k)=\hat p_{ij}+\hat v_{ij}\min\{t_k-T_{ij},K_h\},\label{eq:pred}
+\end{equation}
+and evaluates \eqref{eq:mot}--\eqref{eq:saf} on the counted records with age $t_k-T_{ij}\le D_h$, using $\hat v_{ij}$, $\tilde p_{ij}$, and $\hat d_{ij}$; its own record is its current state. For topology, it rebuilds $\mathcal G$ from the predicted positions with the link-quality model, using the records with age at most $\max\{D_h,T_h\}$, and computes $n_{\mathrm{gc}}$ relative to the counted roster and $\lambda_2$ when the rebuilt graph is connected. The retention $D_h$, the prediction horizon $K_h$, and the topology horizon $T_h$ select the target: a long $D_h$ keeps the last known states of unreachable vehicles, which suits the global target, and a short $D_h$ drops them, which suits the observable target. The readout is identical for PTF and for the flooding references, so that the comparison isolates how the tables are kept fresh.
+
+\subsection{Prediction-Triggered Publication}\label{sec:trigger}
+
+Vehicle $j$ keeps its last published version $(P_j,V_j,D_j,T_j)$. In round $k$ it compares its current state with the prediction that receivers form from this version by \eqref{eq:pred},
+\begin{align}
+e_P&=\|p_j(t_k)-P_j-V_j\min\{t_k-T_j,K_h\}\|/\varepsilon_P,\nonumber\\
+e_V&=\|v_j(t_k)-V_j\|/\varepsilon_V,\nonumber\\
+e_D&=\max\big\{|S(d_j(t_k))-S(D_j)|\,d_1,\ |d_j(t_k)-D_j|/5\big\}/\varepsilon_D,\label{eq:trig}
+\end{align}
+with $S(d)=\clip((d-d_0)/d_1)$, and publishes a new version with $T_j=t_k$ if
+\begin{equation}
+\max\{e_P,e_V,e_D\}>1,\quad\text{or } s_j \text{ changed},\quad\text{or } t_k-T_j\ge H_b.\label{eq:publish}
+\end{equation}
+The distance measure $e_D$ is matched to the safety component: inside the safety margin $[d_0,d_0+d_1]$ it equals $|d_j-D_j|/\varepsilon_D$, and outside, where $S$ is constant and the safety component is insensitive, it tolerates five times larger changes, which keep the spacing term of \eqref{eq:spa} current. The heartbeat $H_b$ refreshes the publication time so that receivers can apply the retention $D_h$ to silent vehicles. Because the sender uses the receivers' predictor, a receiver that holds the latest version knows the sender's state to within the thresholds (Lemma~\ref{lem:sender}).
+
+\subsection{Value-of-Information Forwarding}\label{sec:voi}
+
+A record that $i$ has just received, or its own new version, is \emph{news} at $i$ and is forwarded in at most $R$ packets. When a received record $r'$ replaces the held record $r$, $i$ stores its value of information
+\begin{equation}
+\VoI(r',r)=\max\big\{e_P(r',r),\,e_V(r',r),\,e_D(r',r),\,(T'-T)/H_b\big\},\label{eq:voi}
+\end{equation}
+where $e_P,e_V,e_D$ are the deviations \eqref{eq:trig} of $r'$ from the prediction of $r$ at time $T'$; a record of a vehicle that $i$ did not know, or whose status changed, receives a large constant. The value measures how much the new version corrects a receiver that holds the same old version as $i$, in units of the thresholds. Each round, $i$ fills its packet in the following order, skipping a record that does not fit into the remaining budget:
+\begin{enumerate}
+\item its own new version, then news, in decreasing order of $\VoI$;
+\item if a synchronization is pending, all records with age at most $D_h$, freshest first;
+\item under a budget, the remaining records in order of the time since $i$ last sent them.
+\end{enumerate}
+The third step makes byte-capped PTF degrade to round-robin flooding when there is no news, and uses budget that would otherwise be idle.
+
+\emph{Reconnection synchronization.} Rumor mongering alone does not repair a table that missed news while a link was down. A node that receives a packet from a neighbor it has not heard for more than $\tau_s$ therefore schedules a synchronization for the next round, an anti-entropy exchange~\cite{demers1987epidemic} that resends its whole table once. Flooding repairs such gaps implicitly, because every packet carries the whole table.
+
+Algorithm~\ref{alg:round} summarizes one round. The default parameters, fixed before the frozen-design study, are $\varepsilon_P=\varepsilon_D=d^\star/21$, $\varepsilon_V=v_c/30$ with the cruise speed $v_c$, $H_b=5$\,s, $R=2$, and $\tau_s=3$\,s; $K_h$, $D_h$, and $T_h$ are tuned per target together with those of the flooding references (Section~\ref{sec:setup}).
+
+\begin{algorithm}[t]
+\caption{One Round of PTF at Node $i$}\label{alg:round}
+\begin{algorithmic}[1]
+\State evaluate \eqref{eq:trig}; if \eqref{eq:publish} holds, publish own version, mark it news with $\VoI$ above all others
+\State $\mathcal L\gets$ own new version and news sorted by $\VoI$; if sync pending, append records with age $\le D_h$, freshest first; if $B_{\max}<\infty$, append the rest by time since last sent
+\State pack records of $\mathcal L$ in order while they fit into $B_{\max}-4$\,B; increment their send counters; broadcast; clear sync
+\For{each received packet from $j$}
+  \State if $j$ was silent for more than $\tau_s$, set sync pending
+  \For{each record $r'$ of vehicle $q\ne i$ in the packet}
+     \State if $T'>T_{iq}$: store $\VoI(r',r_{iq})$ by \eqref{eq:voi}, replace $r_{iq}\gets r'$, reset its send counter (news while counter $<R$)
+  \EndFor
+\EndFor
+\State read out the index from the table (Section~\ref{sec:table})
+\end{algorithmic}
+\end{algorithm}
+
+\section{Analysis}\label{sec:analysis}
+
+This section relates the error of PTF to quantities of the protocol. Proofs are given in Appendix~\ref{app:proofs}. We consider a counted vehicle $j$ and write $p_j(t)$ and $v_j(t)$ for its state at continuous time $t$.
+
+\begin{assumption}[Bounded acceleration]\label{as:acc}
+$\|\dot v_j(t)\|\le a_{\max}$ for all $t$, and the prediction horizon is not reached, $t_k-T\le K_h$, for the records considered.
+\end{assumption}
+
+\begin{lemma}[Sender-side bound]\label{lem:sender}
+Let $(P_j,V_j,D_j,T_j)$ be the latest version of $j$ published at or before round $k$. Then $\|p_j(t_k)-P_j-V_j(t_k-T_j)\|\le\varepsilon_P$, $\|v_j(t_k)-V_j\|\le\varepsilon_V$, and $|S(d_j(t_k))-S(D_j)|\le\varepsilon_D/d_1$.
+\end{lemma}
+
+The lemma holds without assumptions on the network, because the sender evaluates \eqref{eq:publish} every round with the receivers' predictor. A receiver holds the latest version only if the version has reached it. We call the copy $r_{ij}$ \emph{current} in round $k$ if it is the latest version of $j$, and otherwise define the \emph{version lag} $\sigma_{ij}(k)=t_k-T^{+}$, where $T^{+}$ is the publication time of the oldest version of $j$ that is newer than $r_{ij}$. The version lag is zero for a current copy and, unlike the age $t_k-T_{ij}$, does not grow while the vehicle moves as predicted.
+
+\begin{theorem}[Receiver error and version lag]\label{thm:lag}
+Under Assumption~\ref{as:acc}, the copy of $j$ at $i$ in round $k$ satisfies
+\begin{align}
+\|\tilde p_{ij}(k)-p_j(t_k)\|&\le\varepsilon_P+\varepsilon_V\bar\sigma+\tfrac12a_{\max}\bar\sigma^2,\label{eq:lagp}\\
+\|\hat v_{ij}-v_j(t_k)\|&\le\varepsilon_V+a_{\max}\bar\sigma,\label{eq:lagv}
+\end{align}
+with $\bar\sigma=\sigma_{ij}(k)+T_c$ if the copy is outdated and $\bar\sigma=0$ if it is current. A flooded copy of age $a$ is exact at its time stamp, and its error is bounded by $\frac12a_{\max}a^2$, which flooding keeps small by resending every state in every round. Under PTF the age of a current copy may be large while its error stays below the thresholds, so that bytes are spent only on versions that correct receivers.
+\end{theorem}
+
+\begin{corollary}[Version lag on lossless links]\label{cor:lossless}
+If every packet is delivered, $B_{\max}=\infty$, $R\ge1$, and the graph is fixed, then after round $k$ every node $i$ at hop distance $h_{ij}$ from $j$ holds a version of $j$ at least as new as every version published at or before round $k-h_{ij}+1$. Hence $\sigma_{ij}(k)<h_{ij}T_c$, the same bound as for the age of a flooded record.
+\end{corollary}
+
+Theorem~\ref{thm:lag} replaces the age of information by the version lag, which is closer to the age of incorrect information~\cite{maatouk2020age}: a copy contributes error only after the vehicle has deviated from it. Corollary~\ref{cor:lossless} shows that, on an ideal channel, PTF loses nothing in delay compared with flooding; its advantage lies in sending fewer bytes. Under loss, a version that is not forwarded again after $R$ attempts can stay unrecovered until the next publication of $j$ or a synchronization, which bounds $\sigma_{ij}$ by $H_b$ plus the transport time of the next version, unless the link stays down.
+
+The per-vehicle bounds carry over to the components that do not depend on the graph.
+
+\begin{proposition}[Component errors]\label{prop:comp}
+Let all counted vehicles of the target be represented at $i$ by copies with position, velocity, and distance errors at most $\delta_P$, $\delta_V$, and, inside the safety margin, $\delta_S=\max_j|S(\hat d_{ij})-S(d_j)|$. Then
+\begin{align}
+|\hat\Phi_{i,1}-\Phi_1|&\le 2n\delta_V\big/\textstyle\sum_j\|\hat v_{ij}\|,\label{eq:comp1}\\
+|\hat\Phi_{i,3}-\Phi_3|&\le\delta_S,\label{eq:comp3}
+\end{align}
+and the radius of gyration in \eqref{eq:spa} changes by at most $\delta_P$. If all copies are current, $\delta_S\le\varepsilon_D/d_1$ by Lemma~\ref{lem:sender}.
+\end{proposition}
+
+The topology component is not Lipschitz in the positions: a position error moves a link across the threshold $Q_{\min}$ only near the edge of the communication range, and the reconstructed graph is exact whenever no predicted link length lies within $\delta_P$ of that edge. The giant-component fraction and the connectivity test are therefore exact in most rounds, and their errors are concentrated in partitioned rounds, where they depend on the retention $T_h$ rather than on the dissemination.
+
+\emph{Scheduling.} Consider one round in which node $i$ holds news records $\mathcal N$ and can send $C$ of them, all of the same length. Let its neighbors hold, for every $q\in\mathcal N$, the version that $i$ held before $q$ arrived, which is the case when the news reached $i$ from outside the neighbors' reach. Define the surrogate error of a neighbor as $J=\sum_{q}e_q$, where $e_q$ is the normalized deviation of its copy of $q$ from the newer version, i.e., $e_q=\VoI_q$ by \eqref{eq:voi}.
+
+\begin{proposition}[Value-of-information ordering]\label{prop:voi}
+Among all choices of $C$ records from $\mathcal N$, sending the $C$ records with the largest $\VoI$ minimizes the surrogate error $J$ of every neighbor that receives the packet after this round.
+\end{proposition}
+
+The proposition is a one-round statement under a strong assumption on the neighbors' tables; it does not show that $\VoI$ ordering minimizes the time-averaged error over many rounds and hops. It motivates the ordering, which the experiments test against first-in-first-out forwarding of the same news (Section~\ref{sec:ablation}).
+
+\begin{proposition}[Indistinguishability under partition]\label{prop:unobs}
+Let $\mathcal U$ be a set of vehicles from which no time-respecting path leads to $i$ over rounds $(k_0,k]$. For any estimator, deterministic given the random seed, two executions that coincide up to round $k_0$ and, after $k_0$, outside $\mathcal U$ give the same output at $i$ in round $k$. Hence, if $\mathcal U$ admits two motions after $k_0$ under which component $m$ takes the values $\Phi_m^{+}(k)$ and $\Phi_m^{-}(k)$, every estimator errs by at least $\frac12|\Phi_m^+(k)-\Phi_m^-(k)|$ in one of them.
+\end{proposition}
+
+The proposition applies to PTF and flooding alike and motivates the observable target. With respect to that target, Theorem~\ref{thm:lag} applies to every vehicle of $i$'s component, whereas the error with respect to the global target is governed by the retention rule for unreachable vehicles.
+
+\section{Experiments}\label{sec:exp}
+
+\subsection{Experimental Setup}\label{sec:setup}
+
+The experiments reproduce the conditions under which on-board cohesion estimation is hard: subgroups fly to separate task areas, links fade and fail, vehicles fail, land, and rejoin, and task sites appear during the mission. They are conducted in SwarmSim, a simulator built on Unreal Engine~5 with a $28\times28$\,m indoor arena, a ground station, charging pads, and four task areas. Each vehicle is a $130$\,g quadrotor with six-degree-of-freedom dynamics, rotor, downwash, ground-effect, and battery models at $360$\,Hz; vehicles take sensing, executor, relay, and support roles, form subgroups, and allocate tasks by auctions. Episodes last $600$\,s, and events are scheduled on the simulation clock, so that every episode is reproducible. The scenarios are E1 (nominal mission) and E6 (at $200$\,s, cluster-head actuator degradation, a relay radio fault, an interference zone, an airflow zone, and new hidden task cues). Vehicles form $\min\{4,\mathrm{round}(N/4)\}$ subgroups, elect cluster heads, and allocate tasks by auctions based on locally known information; a spatial public-goods game makes some vehicles defect, which halves the delivery probability of their packets. The cohesion parameters follow the simulator: $w_m=0.2$, $d^\star=0.84$\,m, $d_0=0.24$\,m, $d_1=0.72$\,m, $\lambda_0=0.5$, $Q_{\min}=0.12$, and $\epsilon=10^{-4}$.
+
+\emph{Channels.} Four channel conditions are evaluated: an ideal channel ($\ell\equiv1$) at $N\in\{12,24,48\}$; shared-channel contention at $N=48$, modeled as slotted ALOHA in a single collision domain at $2$\,Mbit/s with $250$\,B frames and $30$\,B of overhead per frame, in which a packet survives if all its frames survive, each with probability $e^{-G}$ for the offered load $G$ of the method; size-dependent loss at $N=48$ with bit-error rate $5\times10^{-5}$, $\ell(B)=(1-5\times10^{-5})^{8B}$; and the ideal channel at $N=96$. The loss models are applied per method with common random numbers, so that each method sees the same link realizations and only its own message lengths differ.
+
+\emph{Estimators.} \emph{Flooding} sends its whole table every round. \emph{Flood-B$B$} sends its own record and as many other records as fit into $B$ bytes in round-robin order, for $B\in\{256,512\}$. \emph{PTF} and \emph{PTF-B$B$} are the method of Section~\ref{sec:method} without and with a byte budget, and \emph{PTF-FIFO-B$B$} forwards news in the order of arrival instead of $\VoI$. All use the readout of Section~\ref{sec:table} and run every $T_c=0.5$\,s on one shared packet-delivery realization per round. Each family is run on the same grid of $(K_h,D_h,T_h)\in\{(0,10,0)$, $(15,10,0)$, $(15,30,0)$, $(15,10^4,0)$, $(0,10,30)$, $(15,10,30)\}$\,s; for every target, channel, and swarm size, the grid point with the lowest index error on seeds $1$--$10$ is evaluated on seeds $21$--$40$ (marked $^\star$). \emph{Flood$^\star$-any} and \emph{PTF$^\star$-any} denote the best family member over all budgets, which is the fairest comparison on a contended channel where the budget itself is a tuning parameter. The aggregate-only estimator of our earlier work (AMDE) is reported as a reference.
+
+\emph{Metrics and statistics.} The absolute error of every component and of the index is averaged over vehicles and over rounds with $t\ge30$\,s, and the mean packet length over vehicles and rounds. PTF is compared with the matching flooding family by two-sided Wilcoxon signed-rank tests paired by seed, with Holm correction~\cite{holm1979simple} over all comparisons, and equivalence is tested by two one-sided paired $t$-tests~\cite{schuirmann1987comparison} with margin $\delta=0.005$.
+
+\subsection{Main Results}\label{sec:main}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/fig_front.pdf}
+\caption{Bytes per packet and index error at $N=48$ for every grid point of each family (mean over seeds $21$--$40$). Marker shape gives the byte budget; lines connect the lowest error of each family within each budget. (a)--(c) Global target; (d)--(f) observable target. PTF-FIFO forwards news in the order of arrival instead of by value of information.}
+\label{fig:front}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig_paired.pdf}
+\caption{Per-episode paired difference in index error between PTF$^\star$ and Flood$^\star$ (seeds $21$--$40$; negative: PTF more accurate), with mean and $95\%$ confidence interval, (a) at an equal budget of $256$\,B and (b) with the budget of each family tuned on seeds $1$--$10$.}
+\label{fig:paired}
+\end{figure}
+
+\begin{table*}[t]
+\caption{Frozen-Design Study: Index MAE on Test Seeds $21$--$40$ (E1 and E6; $N=96$: E1, Seeds $21$--$28$). Each Family Is Tuned per Channel, Size, and Target on Seeds $1$--$10$ ($^\star$). ``Best Budget'': Budget Tuned as Well. Second Row of Each Ideal Group: Mean Bytes per Packet of the Unlimited Variants. $^{\ddagger}$/$^{\dagger}$: PTF Significantly More/Less Accurate (Paired Wilcoxon, Holm-Corrected Over All $72$ Comparisons); $^{\approx}$: Equivalent Within $\pm0.005$ (TOST, $p<0.05$). Bold: Lower Error}
+\label{tab:frozen}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/tab_frozen.tex}
+\end{table*}
+
+Table~\ref{tab:frozen} and Fig.~\ref{fig:paired} report the index error on the test seeds. \emph{Ideal channel.} Without a budget, PTF is equivalent to tuned Flooding within $\pm\delta$ in all eight groups ($p_{\mathrm{TOST}}<10^{-6}$); its error is higher by $0.0001$--$0.0009$, significantly so only for the observable target at $N=48$ ($+0.0005$). It sends $85$ against $220$\,B at $N=12$, $196$--$223$ against $436$\,B at $N=24$, $551$--$589$ against $868$\,B at $N=48$, and $1516$--$1520$ against $1732$\,B at $N=96$, i.e., $39$--$68\%$ of the bytes up to $48$ vehicles but $88\%$ at $96$, where the swarm stays connected and moves, so that most vehicles publish frequently (Fig.~\ref{fig:scaling}a). When the budget binds, PTF is more accurate than byte-capped Flooding: at $256$\,B by $0.0010$ and $0.0014$ at $N=24$ ($34$ and $39$ of $40$ episodes) and by $0.0028$ and $0.0032$ at $N=48$ ($34$ and $39$ of $40$), and at $512$\,B by $0.0028$--$0.0029$ at $N=48$ ($39$ of $40$). At $N=96$ the differences at $256$ and $512$\,B have the same sign ($-0.0014$ to $-0.0022$, $7$ of $8$ episodes) but are not significant after correction with eight episodes. At $N=12$ the tables fit into the budget, both families send the whole table, and PTF is less accurate by $0.0003$ for the global target, because news displaces older records within the table. With the budget tuned as well, PTF and Flooding are equivalent on the ideal channel; Flooding is slightly more accurate at $N=48$ ($0.0005$--$0.0006$), which is the price of the thresholds.
+
+\emph{Contention and size-dependent loss.} At $2$\,Mbit/s, Flooding's $868$\,B packets occupy the channel and its error rises to $0.0646$ (global) and $0.0639$ (observable); PTF with the same settings attains $0.0574$ and $0.0534$, a reduction of $0.0072$ and $0.0105$ in $39$ and $40$ of $40$ episodes. Shorter packets help Flooding too, and its best budget is $256$\,B, but PTF with its own best budget remains more accurate by $0.0029$ and $0.0038$ ($34$ and $39$ of $40$; Fig.~\ref{fig:paired}b). Under size-dependent loss, which penalizes long packets less, PTF is more accurate by $0.0007$--$0.0009$ without a budget and by $0.0028$--$0.0033$ at equal budgets. Fig.~\ref{fig:front} shows that these are not artifacts of the selection: at both budgets, the best PTF grid point lies below the best Flooding grid point in all six panels; without a budget it does so under contention and size-dependent loss but not on the ideal channel, where Flooding is lower by $0.0005$. The aggregate-only AMDE estimator of our earlier work is less accurate than both on all channels at $N=48$ ($0.057$--$0.061$ on the ideal channel with $2229$\,B, $0.20$--$0.23$ under contention).
+
+\subsection{Component Errors and Scaling}\label{sec:comp}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig_scaling.pdf}
+\caption{Ideal channel, observable target: (a) bytes per packet and (b) index error of the tuned unlimited and $256$\,B variants against swarm size (seeds $21$--$40$; $N=96$: seeds $21$--$28$).}
+\label{fig:scaling}
+\end{figure}
+
+\begin{table}[t]
+\caption{Per-Component MAE at $N=48$ (Seeds $21$--$40$), Tuned per Target and Channel}
+\label{tab:comp}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\resizebox{\columnwidth}{!}{\input{tables/tab_comp.tex}}
+\end{table}
+
+Table~\ref{tab:comp} attributes the differences at $N=48$ to the components. At $256$\,B on the ideal channel, PTF lowers the motion error from $0.050$ to $0.041$ and the safety error from $0.025$ to $0.022$ for the observable target, in agreement with Lemma~\ref{lem:sender} and Proposition~\ref{prop:comp}: velocities and distances that would otherwise be refreshed in turn are sent when they change. Its topology error is higher ($0.064$ against $0.059$), because the budget is spent on news and records of slowly moving vehicles are refreshed less often, so that the reconstructed graph uses older positions near the edge of the communication range; the remark after Proposition~
+ef{prop:comp} anticipates that topology does not inherit the per-vehicle bounds. Under contention, the unlimited Flooding packets lose so many deliveries that its topology error for the observable target reaches $0.119$, against $0.057$ for PTF. The task component is identical for all methods.
+
+As the swarm grows, the index error of both families falls at $N=96$, where the larger fleet stays connected (Fig.~\ref{fig:scaling}b), and the gap between the unlimited and the $256$\,B variants widens, since a $256$\,B packet carries $14$ of $96$ records. PTF's packet length grows more slowly than Flooding's up to $48$ vehicles and approaches it at $96$.
+
+\subsection{Ablation}\label{sec:ablation}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/fig_ablation.pdf}
+\caption{Observable index error against bytes per packet at $N=48$ for tuned Flooding, PTF, and PTF-FIFO at budgets of $256$\,B, $512$\,B, and unlimited (seeds $21$--$40$; mean and $95\%$ confidence interval).}
+\label{fig:ablation}
+\end{figure}
+
+\begin{table}[t]
+\caption{Ablation at $N=48$, Observable Target (Seeds $21$--$40$): Index MAE and Bytes per Packet of Variants That Differ From PTF in One Setting, All With $(K_h,D_h)=(15,30)$\,s and No Budget}
+\label{tab:ablation}
+\centering
+\scriptsize
+\resizebox{\columnwidth}{!}{\input{tables/tab_ablation.tex}}
+\end{table}
+
+\emph{Scheduling order.} Fig.~\ref{fig:ablation} isolates the value-of-information order. With the same news and budget, forwarding in the order of arrival (PTF-FIFO) raises the error at $256$\,B by $0.0015$--$0.0021$ at $N=24$ and by $0.0100$--$0.0119$ at $N=48$, in all $40$ episodes of every group, and makes PTF less accurate than byte-capped Flooding. At $512$\,B the penalty is smaller but of the same sign. Under a tight budget, the order in which news is forwarded thus matters more than the fact that only news is forwarded, as Proposition~\ref{prop:voi} suggests.
+
+\emph{Other settings.} Table~\ref{tab:ablation} varies one setting at a time. Neither reconnection synchronization nor the second forward of each version pays off in these experiments: without both, PTF sends $296$--$327$ instead of $541$--$551$\,B, its error changes by $+0.0009$ on the ideal channel and by $-0.0039$ and $-0.0003$ under contention and size-dependent loss. Larger thresholds ($\varepsilon\times2.5$) save $5$--$10\%$ of the bytes and raise the error by $0.0005$--$0.0016$; smaller ones ($\varepsilon\times0.4$) cost $3$--$7\%$ more bytes for at most $0.0005$. The heartbeat $H_b=10$\,s and the raw distance trigger change the error by at most $0.0002$, so the safety-matched trigger of \eqref{eq:trig} is not essential at these thresholds.
+
+\section{Discussion and Limitations}\label{sec:disc}
+
+Flooding is hard to beat on an ideal channel, because every packet carries every record and freshness is limited only by the hop distance; Corollary~\ref{cor:lossless} shows that PTF can at best match it there, and the experiments confirm equivalence with fewer bytes rather than higher accuracy. The advantage of PTF appears when bytes are scarce, either because a budget is imposed or because long packets collide on a shared channel. It then comes from two sources: the triggering rule, which sends only versions that correct receivers, and the value-of-information order, which sends the largest corrections first. The ablation shows that the second is decisive at tight budgets, and that the anti-entropy step and repeated forwarding, which were fixed on pilot runs, add bytes without a measurable gain. A configuration with one forward and without synchronization sends about a third of Flooding's bytes at $48$ vehicles with comparable accuracy; it is being evaluated as a separate family on the same seeds.
+
+The study has limitations. The thresholds were fixed relative to the ideal spacing and the cruise speed and were not tuned per condition, and the savings shrink at $96$ vehicles, where most vehicles move and publish often; a threshold that adapts to the channel load could recover them. Proposition~\ref{prop:voi} is a one-round statement under a strong assumption on the neighbors' tables. The topology component does not inherit the per-vehicle bounds and is less accurate than with byte-capped flooding at $256$\,B. Relaying individual states exposes every trajectory to a captured relay, which the aggregate-only design of our earlier work avoids at a substantial loss of accuracy. All missions share one arena and simulator, the contention model is a slotted-ALOHA approximation in a single collision domain, and no vehicle sends corrupted values. Future work will address adaptive thresholds, multi-round scheduling with guarantees, and flight tests.
+
+\section{Conclusion}\label{sec:concl}
+
+This paper has presented prediction-triggered flooding for on-board estimation of swarm cohesion. Vehicles publish a version of their state only when it deviates from the receivers' constant-velocity prediction, and relays forward new versions in the order of the correction they bring. The analysis replaces the age of a received state by its version lag: a current copy is accurate to the triggering thresholds however old it is. In a frozen-design study with methods tuned per channel, size, and target on separate seeds, PTF matched tuned flooding on an ideal channel with $39$--$68\%$ of its bytes up to $48$ vehicles, was more accurate at equal budgets in nearly every paired episode at $24$ and $48$ vehicles, and was more accurate than flooding with its best budget under shared-channel contention. The value-of-information order is essential to these gains. PTF is appropriate where individual states may be relayed and the channel, rather than the hop distance, limits freshness.
+
+\appendices
+\section{Proofs}\label{app:proofs}
+
+Throughout, $j$ is a counted vehicle, $(P,V,D,T)$ a version of $j$, and $S(d)=\clip((d-d_0)/d_1)$.
+
+\subsection*{Proof of Lemma~\ref{lem:sender}}
+
+Let $k$ be a round and $(P,V,D,T)$ the latest version published at or before $k$. If it was published in round $k$, then $T=t_k$ and the version equals the state, so all three deviations vanish. Otherwise $j$ evaluated \eqref{eq:publish} in round $k$ and did not publish, so $\max\{e_P,e_V,e_D\}\le1$. With $t_k-T\le K_h$, $e_P\le1$ gives $\|p_j(t_k)-P-V(t_k-T)\|\le\varepsilon_P$, $e_V\le1$ gives $\|v_j(t_k)-V\|\le\varepsilon_V$, and $e_D\le1$ gives $|S(d_j(t_k))-S(D)|\,d_1\le\varepsilon_D$. \hfill$\square$
+
+\subsection*{Proof of Theorem~\ref{thm:lag}}
+
+If the copy is current, Lemma~\ref{lem:sender} gives the claim with $\bar\sigma=0$, because the receiver predicts with \eqref{eq:pred} from the same version that the sender uses. Otherwise let $(P,V,D,T)$ be the held version and $T^{+}=t_{k^{+}}$ the publication time of the oldest newer version. In round $k^{+}-1$ the held version was the latest one, so Lemma~\ref{lem:sender} applies at $s_0=t_{k^+}-T_c$: the position error $e(s)=p_j(s)-P-V(s-T)$ satisfies $\|e(s_0)\|\le\varepsilon_P$ and $\|v_j(s_0)-V\|\le\varepsilon_V$. (If $k^+-1$ precedes the publication of the held version, i.e., two versions were published in consecutive rounds, then $s_0=T$, and $e(s_0)=0$, $v_j(s_0)=V$.) For $s\ge s_0$, Assumption~\ref{as:acc} gives $\|v_j(s)-V\|\le\varepsilon_V+a_{\max}(s-s_0)$, and since $\dot e(s)=v_j(s)-V$,
+\begin{equation*}
+\|e(t_k)\|\le\|e(s_0)\|+\int_{s_0}^{t_k}\|v_j(s)-V\|\,ds\le\varepsilon_P+\varepsilon_V\bar\sigma+\tfrac12a_{\max}\bar\sigma^2,
+\end{equation*}
+with $\bar\sigma=t_k-s_0=\sigma_{ij}(k)+T_c$. The velocity bound follows from the same estimate at $s=t_k$. For a flooded copy, $e(T)=0$ and $v_j(T)=V$ at its time stamp $T$, and the same integral with $\varepsilon_P=\varepsilon_V=0$ gives $\frac12a_{\max}a^2$ for the age $a=t_k-T$. \hfill$\square$
+
+\emph{Prediction horizon.} If the horizon is reached ($t_k-T>K_h$), the predictor holds the position $P+VK_h$, and the sender's test uses the same hold. Then $\dot e(s)=v_j(s)$ beyond the horizon, and the term $\varepsilon_V\bar\sigma$ is replaced by the integral of the speed over the part of $[s_0,t_k]$ beyond the horizon. In particular, with $K_h=0$ the position bound holds only within one round of a publication, which is why the zero-horizon variants rely on frequent publications triggered by $e_P$.
+
+\subsection*{Proof of Corollary~\ref{cor:lossless}}
+
+Let $j$ publish a version in round $k_0$. It is news at $j$ and, without a budget, is sent in round $k_0$. A node at hop distance $h$ from $j$ has a neighbor at distance $h-1$. By induction on $h$, every node at distance $h$ holds, after round $k_0+h-1$, a version at least as new as the published one: a node at distance $h-1$ holds such a version after round $k_0+h-2$; if it received or published it in that round, it is news there and is sent in round $k_0+h-1$; if it held it earlier, it sent it, or a newer version that replaced it, in the round after receiving it, and its neighbor at distance $h$ received it then, because every packet is delivered and every node forwards every news record at least once ($R\ge1$). Records only grow in publication time under last-writer-wins merging. Thus after round $k$, a node at distance $h_{ij}$ holds a version at least as new as every version published at or before round $k-h_{ij}+1$, the oldest newer version was published after $t_{k-h_{ij}+1}$, and $\sigma_{ij}(k)<(h_{ij}-1)T_c+T_c=h_{ij}T_c$. \hfill$\square$
+
+\subsection*{Proof of Proposition~\ref{prop:comp}}
+
+\emph{Motion.} Let $A=\sum_jv_j$, $B=\sum_j\|v_j\|$, and $\hat A,\hat B$ the same sums over the copies. Since $\|A\|\le B$,
+\begin{equation*}
+\Big|\frac{\|\hat A\|}{\hat B}-\frac{\|A\|}{B}\Big|\le\frac{\big|\|\hat A\|-\|A\|\big|}{\hat B}+\frac{\|A\|}{B}\cdot\frac{|B-\hat B|}{\hat B}\le\frac{2\sum_j\|\hat v_{ij}-v_j\|}{\hat B},
+\end{equation*}
+which is at most $2n\delta_V/\hat B$; clipping to $[0,1]$ does not increase the difference.
+
+\emph{Safety.} Because $S$ is nondecreasing, $\Phi_3=S(\min_jd_j)=\min_jS(d_j)$, and $|\min_ja_j-\min_jb_j|\le\max_j|a_j-b_j|$ gives $|\hat\Phi_{i,3}-\Phi_3|\le\max_j|S(\hat d_{ij})-S(d_j)|=\delta_S$. If all copies are current, Lemma~\ref{lem:sender} gives $\delta_S\le\varepsilon_D/d_1$.
+
+\emph{Radius of gyration.} Write the horizontal positions as the rows of $X\in\R^{n\times2}$ and let $C=I-\frac1n\mathbf 1\mathbf 1^\top$. Then $R_g=\|CX\|_F/\sqrt n$, and since $\|C\|_2=1$, $|\hat R_g-R_g|\le\|C(\hat X-X)\|_F/\sqrt n\le\|\hat X-X\|_F/\sqrt n\le\delta_P$. \hfill$\square$
+
+\subsection*{Proof of Proposition~\ref{prop:voi}}
+
+After the round, a neighbor that receives the packet holds the new version of each sent record, whose deviation from itself is zero, and its old version of each unsent record, whose deviation is $\VoI_q$. Its surrogate error is therefore $J=\sum_{q\in\mathcal N\setminus\mathcal S}\VoI_q$ for the sent set $\mathcal S$ with $|\mathcal S|=C$. Minimizing $J$ is equivalent to maximizing $\sum_{q\in\mathcal S}\VoI_q$, which is attained by the $C$ largest values: if $\mathcal S$ contains a record $q$ and omits a record $q'$ with $\VoI_{q'}>\VoI_q$, exchanging them lowers $J$. \hfill$\square$
+
+\subsection*{Proof of Proposition~\ref{prop:unobs}}
+
+Fix the seed, so that packet deliveries are determined by the link qualities and the seed. The state of a node after round $r$ is a function of its state after round $r-1$, its own sensor readings in round $r$, and the packets it received in round $r$. Let $\mathcal O_r$ be the set of nodes from which a time-respecting path within rounds $(k_0,r]$ leads to $i$ by round $k$. By assumption $\mathcal O_r\cap\mathcal U=\emptyset$ for $r>k_0$. Every sender or sensing contact of a node of $\mathcal O_r$ in round $r$ belongs to $\mathcal O_{r-1}$, because a path from it to $i$ continues through that node. By induction on $r=k_0,\dots,k$, the states after round $r$ of all nodes in $\mathcal O_r$ coincide in the two executions: for $r=k_0$ because the executions coincide up to $k_0$, and for $r>k_0$ because a node of $\mathcal O_r$ updates from its own state, its sensor readings, and packets of senders in $\mathcal O_{r-1}$, all of which coincide. Since $i\in\mathcal O_k$, its output coincides. If the two executions give $\Phi_m^\pm$ and the same output $x$, then $\max_\pm|x-\Phi_m^\pm|\ge\frac12|\Phi_m^+-\Phi_m^-|$. \hfill$\square$
+
+\section*{Code and Data Availability}
+The simulator, the estimator implementations, the experiment scripts, and the aggregated results are available at \url{https://github.com/SergioTermann/SwarmSim}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

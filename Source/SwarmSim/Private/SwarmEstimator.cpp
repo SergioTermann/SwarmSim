@@ -2604,6 +2604,8 @@ FEstimatorBank::FEstimatorBank()
 			const FString Ks = KD.Z > 0 ? FString::Printf(TEXT("-k%g-d%g-t%g"), KD.X, KD.Y, KD.Z) : FString::Printf(TEXT("-k%g-d%g"), KD.X, KD.Y);
 			PF(FString::Printf(TEXT("PF%s%s"), *Bs, *Ks), B, [KD](FPredFloodEstimator& e) { e.KinH = KD.X; e.DeadH = KD.Y; e.TopoH = KD.Z; });
 			if (B > 0) PF(FString::Printf(TEXT("PF%s-fifo%s"), *Bs, *Ks), B, [KD](FPredFloodEstimator& e) { e.KinH = KD.X; e.DeadH = KD.Y; e.TopoH = KD.Z; e.bFifo = true; });
+			// 精简版（PFl）：每版本只转发一次、无重连同步
+			PF(FString::Printf(TEXT("PFl%s%s"), *Bs, *Ks), B, [KD](FPredFloodEstimator& e) { e.KinH = KD.X; e.DeadH = KD.Y; e.TopoH = KD.Z; e.Rep = 1; e.SyncGap = 0; });
 			if (B > 0 || KD.Z > 0)
 			{
 				TSharedPtr<FFloodEstimator> F = MakeShared<FFloodEstimator>(false, B); F->KinH = KD.X; F->DeadH = KD.Y; F->TopoH = KD.Z;

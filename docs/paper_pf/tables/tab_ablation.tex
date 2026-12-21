@@ -1,0 +1,15 @@
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Variant & \multicolumn{2}{c}{Ideal} & \multicolumn{2}{c}{Contention} & \multicolumn{2}{c}{Size loss} \\
+ & Error & Bytes & Error & Bytes & Error & Bytes \\
+\midrule
+PTF (default) & 0.0532 & 551 & 0.0604 & 541 & 0.0557 & 551 \\
+$R=1$ & 0.0540 & 440 & 0.0592 & 462 & 0.0558 & 450 \\
+No sync. & 0.0529 & 487 & 0.0573 & 441 & 0.0547 & 470 \\
+No sync., $R=1$ & 0.0541 & 327 & 0.0565 & 296 & 0.0554 & 311 \\
+$\varepsilon\times0.4$ & 0.0527 & 587 & 0.0605 & 557 & 0.0554 & 580 \\
+$\varepsilon\times2.5$ & 0.0548 & 496 & 0.0609 & 515 & 0.0569 & 507 \\
+$H_b=10$\,s & 0.0532 & 546 & 0.0604 & 538 & 0.0557 & 547 \\
+Raw distance trigger & 0.0531 & 562 & 0.0602 & 547 & 0.0556 & 560 \\
+\bottomrule
+\end{tabular}
