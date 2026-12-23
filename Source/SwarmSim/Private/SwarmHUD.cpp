@@ -18,14 +18,17 @@
 namespace
 {
 	// 浅色"论文插图"配色：白底、深灰文字、matplotlib 风格曲线色
+	constexpr float AssessmentWidth = 600.f;
+	constexpr float SideScale = 0.82f;
+	constexpr float SidebarOffset = (408 - AssessmentWidth) * SideScale;
 	const FLinearColor Ink(0.11f, 0.13f, 0.16f);
 	const FLinearColor Accent(0.12f, 0.42f, 0.75f);
 	const FLinearColor Dim(0.4f, 0.43f, 0.48f);
-	const FLinearColor PanelBg(0.975f, 0.975f, 0.97f, 0.9f);
+	const FLinearColor PanelBg(0.975f, 0.975f, 0.97f, 0.97f);
 	const FLinearColor Rule(0, 0, 0, 0.12f);
-	const FLinearColor TruthC(0.12f, 0.47f, 0.71f);
-	const FLinearColor EstC(0.92f, 0.45f, 0.05f);
-	const FLinearColor CoopC(0.17f, 0.6f, 0.17f);
+	const FLinearColor TruthC(0.015f, 0.16f, 0.47f);
+	const FLinearColor EstC(0.68f, 0.12f, 0.012f);
+	const FLinearColor CoopC(0.012f, 0.26f, 0.14f);
 
 	FString Clock(double T)
 	{
@@ -59,10 +62,6 @@ namespace
 		}
 	}
 
-	double BannerReal = -100;
-	double LastEvtSeen = -100;
-	FString BannerText;
-	ESwarmEventKind BannerKind = ESwarmEventKind::Info;
 	double HudRealTime = 0;
 }
 
@@ -179,14 +178,6 @@ void ASwarmHUD::DrawHUD()
 		Mouse = PC->GetMousePosition(Mx, My) ? FVector2D(Mx, My) : FVector2D(-1, -1);
 	}
 
-	if (M->LastEventTime > LastEvtSeen)
-	{
-		LastEvtSeen = M->LastEventTime;
-		BannerReal = HudRealTime;
-		BannerText = M->LastEventText;
-		BannerKind = M->Events.Num() ? M->Events.Last().Kind : ESwarmEventKind::Info;
-	}
-
 	if (PC->bCoverOpen) { DrawCover(); return; } // 启动封面：只保留三维场景作背景，不画其余界面
 
 	if (Cam->IsPodLook()) DrawPodOverlay();
@@ -198,18 +189,18 @@ void ASwarmHUD::DrawHUD()
 		DrawTopBar();
 		DrawCameraBar();
 		DrawIncidentStatus();
-		DrawScenarioForecast();
-		DrawSwarmPanel(14 * S, 70 * S, 372 * S);
-		// 右侧栏：群聚能力 / 事件日志 / 小地图 三个面板等宽、左右对齐、间距一致
-		const float Rw = 430 * S, Rx = W - 14 * S - Rw, Gap = 12 * S;
-		const float CohY = 70 * S, CohH = 478 * S;
-		const float MapH = 270 * S, MapY = H - 14 * S - MapH; // 地图绘图区（标题栏另占 24）
-		const float EvY = CohY + CohH + Gap, EvH = FMath::Max(MapY - 24 * S - Gap - EvY, 60 * S);
-		DrawCohesionPanel(Rx, CohY, Rw);
-		DrawEventLog(Rx, EvY, Rw, EvH);
-		DrawMinimap(Rx, MapY, Rw, MapH);
-		if (PC->InfoPanel == 1) DrawPip(14 * S, H - 14 * S - (320 * S * 9.f / 16.f + 26 * S), 320 * S);
-		DrawSelected(14 * S, 616 * S, 372 * S);
+		const float Margin = 14 * S, Top = 70 * S, RightW = AssessmentWidth * SideScale * S;
+		const float Rx = W - Margin - RightW;
+		{
+			TGuardValue<float> CompactScale(S, S * SideScale);
+			DrawSwarmPanel(Margin, Top, 408 * S);
+			DrawEventLog(Margin, Top + 266 * S, 408 * S);
+			DrawCohesionPanel(Rx, Top, RightW);
+		}
+		DrawScenarioForecast(Rx, Top + 690 * SideScale * S + 10 * S, RightW);
+		const float MapSize = 240 * S;
+		DrawMinimap(W - Margin - MapSize, H - Margin - MapSize, MapSize, MapSize);
+		if (PC->InfoPanel == 1) DrawPip(14 * S, H - 220 * S, 320 * S);
 		DrawFleetWidget();
 	}
 	DrawPilotBar();
@@ -457,7 +448,7 @@ void ASwarmHUD::DrawCover()
 		{
 			const float R = Is * 0.38f;
 			const float Val[5] = { 0.9f, 0.62f, 0.8f, 0.5f, 0.72f };
-			FVector2D Po, Pi;
+			FVector2D Po(0, 0), Pi(0, 0);
 			for (int32 q = 0; q <= 5; ++q)
 			{
 				const float An = -PI / 2 + (q % 5) * 2 * PI / 5;
@@ -540,7 +531,7 @@ void ASwarmHUD::DrawPilotBar()
 	const FUavSim& U = M->Uavs[Pi];
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
 	const float Bw = 620 * S, Bh = 104 * S;
-	const float Left = PC->bShowHud && PC->InfoPanel == 1 ? 346 * S : 14 * S, Right = PC->bShowHud ? W - 456 * S : W - 14 * S;
+	const float Left = PC->bShowHud && PC->InfoPanel == 1 ? 346 * S : 14 * S, Right = PC->bShowHud ? W - (AssessmentWidth * SideScale + 26) * S : W - 14 * S;
 	const float X = Left + FMath::Max(0.f, (Right - Left - Bw) * 0.5f), Y = H - 44 * S - Bh;
 	Rect(X, Y, Bw, Bh, PanelBg);
 	Rect(X, Y, 4 * S, Bh, ControlColor(EControl::Manual));
@@ -613,7 +604,7 @@ void ASwarmHUD::DrawIncidentStatus()
 	const float CardW = FMath::Min(326 * S, (ScreenW - 40 * S) * 0.48f), CardH = 49 * S, Gap = 10 * S;
 	const int32 CardCount = (ActuatorFaults || CommFaults || Forced ? 1 : 0) + (InterferenceZones ? 1 : 0);
 	const float TotalW = CardCount * CardW + (CardCount - 1) * Gap;
-	const float X0 = (ScreenW - TotalW) * 0.5f;
+	const float X0 = (ScreenW + SidebarOffset * S - TotalW) * 0.5f;
 	const float Y0 = 101 * S;
 	float X = X0;
 	if (ActuatorFaults || CommFaults || Forced)
@@ -650,11 +641,10 @@ void ASwarmHUD::DrawIncidentStatus()
 	}
 }
 
-void ASwarmHUD::DrawScenarioForecast()
+void ASwarmHUD::DrawScenarioForecast(float X, float Y, float PanelW)
 {
 	if (M->ForecastBranches.Num() < 3) return;
-	const float W = Canvas->ClipX, PanelW = 490 * S, PanelH = 126 * S;
-	const float X = (W - PanelW) * 0.5f, Y = 158 * S;
+	const float PanelH = 126 * S;
 	Rect(X, Y, PanelW, PanelH, FLinearColor(0.975f, 0.98f, 0.99f, 0.93f));
 	Frame(X, Y, PanelW, PanelH, FLinearColor(0.12f, 0.25f, 0.38f, 0.45f), 1.f);
 	Text(TEXT("不完备态势 · 20 s 多分支趋势"), X + 12 * S, Y + 7 * S, 11.5f, Ink, true);
@@ -678,8 +668,8 @@ void ASwarmHUD::DrawCameraBar()
 {
 	const float W = Canvas->ClipX;
 	const int32 N = (int32)ECamMode::Count;
-	const float Cw = 112 * S, Ch = 26 * S, Gap = 6 * S;
-	float X = (W - (N * Cw + (N - 1) * Gap)) * 0.5f;
+	const float Cw = 101 * S, Ch = 26 * S, Gap = 6 * S;
+	float X = (W + SidebarOffset * S - (N * Cw + (N - 1) * Gap)) * 0.5f;
 	const float Y = 68 * S;
 	for (int32 i = 0; i < N; ++i)
 	{
@@ -693,61 +683,65 @@ void ASwarmHUD::DrawCameraBar()
 
 void ASwarmHUD::DrawSwarmPanel(float X, float Y, float W)
 {
-	const float H = 534 * S;
-	Panel(X, Y, W, H, TEXT("有限合作演化（研究内容一、二）"));
-	float Cy = Y + 36 * S;
-	int32 Act = 0, Ret = 0, Land = 0, Forced = 0;
+	Panel(X, Y, W, 254 * S, TEXT(""));
+	const float L = X + 18 * S, R = X + W - 18 * S;
+	Text(TEXT("集群协作"), L, Y + 10 * S, 19, Ink, true);
+	int32 Active = 0, Cooperating = 0, Done = 0, Total = 0;
 	for (const FUavSim& U : M->Uavs)
 	{
-		if (U.State == EUavState::ForcedLanding) Forced++;
-		else if (U.State == EUavState::Landed) Land++;
-		else if (U.State == EUavState::Returning) Ret++;
-		else Act++;
+		if (!U.IsActive()) continue;
+		++Active;
+		Cooperating += U.Strategy == EStrategy::Cooperate;
 	}
-	Text(FString::Printf(TEXT("在线 %d / %d    返回 %d    充电 %d    应急降落 %d"), Act, M->Uavs.Num(), Ret, Land, Forced), X + 14 * S, Cy, 11.5f, Ink);
-	Cy += 24 * S;
-
-	for (int32 g = 0; g < M->Groups.Num(); ++g)
+	for (const FSite& Site : M->Sites)
 	{
-		const FGroup& G = M->Groups[g];
-		int32 R[4] = { 0, 0, 0, 0 }, Tot = 0;
-		for (const FUavSim& U : M->Uavs) if (U.Group == g && U.State != EUavState::ForcedLanding) { R[(int32)U.Role]++; Tot++; }
-		const bool bSel = g == M->SelectedGroup;
-		Rect(X + 8 * S, Cy, W - 16 * S, 56 * S, bSel ? FLinearColor(0, 0, 0, 0.05f) : FLinearColor(0, 0, 0, 0));
-		Rect(X + 8 * S, Cy, 4 * S, 56 * S, G.Color);
-		Text(G.Name, X + 20 * S, Cy + 3 * S, 13, G.Color, true);
-		Text(FString::Printf(TEXT("簇首 %s"), G.Head >= 0 ? *M->UavName(G.Head) : TEXT("选举中")), X + 72 * S, Cy + 4 * S, 11.5f, Ink);
-		Text(FString::Printf(TEXT("%d 架"), Tot), X + W - 16 * S, Cy + 4 * S, 11.5f, Dim, false, 2);
-		Text(FString::Printf(TEXT("感知 %d  执行 %d  中继 %d  辅助 %d"), R[0], R[1], R[2], R[3]), X + 20 * S, Cy + 22 * S, 10.5f, Dim);
-		Text(TEXT("合作率"), X + 20 * S, Cy + 38 * S, 10, Dim);
-		Bar(X + 66 * S, Cy + 42 * S, W - 140 * S, 7 * S, (float)G.CoopRate, CoopC);
-		Text(FString::Printf(TEXT("%.0f%%"), G.CoopRate * 100), X + W - 16 * S, Cy + 37 * S, 10.5f, CoopC, false, 2);
-		Cy += 62 * S;
+		if (!Site.bActive) continue;
+		++Total;
+		Done += Site.Done();
 	}
-	Cy += 4 * S;
-	Rect(X + 12 * S, Cy, W - 24 * S, 1, FLinearColor(0, 0, 0, 0.15f));
-	Cy += 8 * S;
-	Text(TEXT("通信拓扑（松散时变）"), X + 14 * S, Cy, 11.5f, Accent, true); Cy += 20 * S;
-	Text(FString::Printf(TEXT("代数连通度 λ₂ = %.3f     最大连通分量 %d 架"), M->Lambda2, M->GiantSize), X + 14 * S, Cy, 11, Ink); Cy += 18 * S;
-	Text(FString::Printf(TEXT("地面站可达 %d 架     链路数 %d"), M->BaseLinked, M->Links.Num()), X + 14 * S, Cy, 11, Ink); Cy += 24 * S;
-
-	Text(TEXT("任务执行"), X + 14 * S, Cy, 11.5f, Accent, true); Cy += 20 * S;
-	int32 Act2 = 0, Found = 0, Rep = 0, Done = 0;
-	for (const FSite& St : M->Sites) { if (!St.bActive) continue; Act2++; Found += St.bAnyKnown; Rep += St.bReported; Done += St.Done(); }
-	Text(FString::Printf(TEXT("任务点  发现 %d · 上报 %d · 完成 %d / 共 %d"), Found, Rep, Done, Act2), X + 14 * S, Cy, 11, Ink); Cy += 18 * S;
-	Text(FString::Printf(TEXT("任务执行 %d / %d 次"), M->KitsDelivered, M->KitsDemand), X + 14 * S, Cy, 11, Ink);
-	Bar(X + 150 * S, Cy + 5 * S, W - 170 * S, 8 * S, M->KitsDemand ? (float)M->KitsDelivered / M->KitsDemand : 0.f, CoopC);
-	Cy += 18 * S;
-	Text(FString::Printf(TEXT("组间迁移 %d 次 · 簇首轮换 %d 次"), M->Migrations, M->HeadChangesTotal), X + 14 * S, Cy, 11, Ink);
+	Text(FString::Printf(TEXT("活跃 %d / %d 架"), Active, M->Uavs.Num()), R, Y + 13 * S, 16, Ink, true, 2);
+	auto Row = [&](float Offset, const TCHAR* Label, const FString& Value, float Ratio, FLinearColor Color)
+	{
+		const float Cy = Y + Offset * S;
+		Text(Label, L, Cy, 17, Ink);
+		Text(Value, R, Cy - 2 * S, 19, Color, true, 2);
+		Bar(L, Cy + 34 * S, R - L, 7 * S, Ratio, Color);
+	};
+	const float Rate = Active ? float(Cooperating) / Active : 0.f;
+	Row(53, TEXT("集群合作率"), Active ? FString::Printf(TEXT("%.0f%%"), Rate * 100) : FString(TEXT("—")), Rate, CoopC);
+	Row(108, TEXT("已完成任务点"), FString::Printf(TEXT("%d / %d"), Done, Total), Total ? float(Done) / Total : 0.f, TruthC);
+	Text(FString::Printf(TEXT("最大连通分量  %d 架"), M->GiantSize), L, Y + 164 * S, 15, Ink);
+	Text(FString::Printf(TEXT("簇首轮换  %d 次"), M->HeadChangesTotal), R, Y + 164 * S, 15, Ink, false, 2);
+	if (!M->Uavs.IsValidIndex(M->Selected)) return;
+	const FUavSim& U = M->Uavs[M->Selected];
+	Text(U.Name, L, Y + 211 * S, 14, Ink, true);
+	const float By = Y + 204 * S;
+	if (U.Control == EControl::Manual || U.State != EUavState::ForcedLanding)
+		Button(L + 67 * S, By, 131 * S, 34 * S, U.Control == EControl::Manual ? TEXT("交还自主  M") : TEXT("手动驾驶  M"), SwarmButton::Pilot, false, 13);
+	if (U.Control == EControl::Api)
+		Button(R - 168 * S, By, 168 * S, 34 * S, TEXT("交还自主  Backspace"), SwarmButton::Release, false, 12);
+	else Text(ControlName(U.Control), R, Y + 211 * S, 14, Ink, false, 2);
 }
 
 void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 {
-	const float H = 478 * S;
-	Panel(X, Y, W, H, TEXT("群聚能力综合指数（SCI 五维动态估计）"));
+	Panel(X, Y, W, 690 * S, TEXT(""));
+	Rect(X, Y, W, 52 * S, FLinearColor(0.018f, 0.065f, 0.135f));
+	Text(TEXT("群聚能力动态评估"), X + 20 * S, Y + 8 * S, 22, FLinearColor::White, true);
+	Text(TEXT("SCI   /   五维估计"), X + W - 20 * S, Y + 12 * S, 17, FLinearColor(0.48f, 0.83f, 1.f), true, 2);
+	auto Score = [&](int32 Col, const TCHAR* Label, double Value, FLinearColor Color)
+	{
+		const float Cx = X + W * (Col + 0.5f) / 3;
+		Text(Label, Cx, Y + 61 * S, 16, Ink, true, 1);
+		Text(FString::Printf(TEXT("%.3f"), Value), Cx, Y + 81 * S, 36, Color, true, 1);
+	};
+	Score(0, TEXT("综合真值"), M->Truth[5], TruthC);
+	Score(1, TEXT("分布式估计"), M->EstMean[5], EstC);
+	Score(2, TEXT("均方根误差"), M->EstRmse, Ink);
+	Rect(X + 18 * S, Y + 139 * S, W - 36 * S, S, Rule);
 	// 雷达图
-	const FVector2D C(X + 112 * S, Y + 150 * S);
-	const float R = 78 * S;
+	const FVector2D C(X + 148 * S, Y + 298 * S);
+	const float R = 105 * S;
 	auto Axis = [&](int32 k, float V) { const float A = -PI / 2 + k * 2 * PI / 5; return C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R * V; };
 	for (int32 ring = 1; ring <= 4; ++ring)
 	{
@@ -759,7 +753,7 @@ void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 	for (int32 k = 0; k < 5; ++k)
 	{
 		const FVector2D A0 = Axis(k, M->EstMin[k]), A1 = Axis(k, M->EstMax[k]);
-		Ln(A0.X, A0.Y, A1.X, A1.Y, EstC * FLinearColor(0, 0, 0, 0.6f), 4.f * S);
+		Ln(A0.X, A0.Y, A1.X, A1.Y, EstC, 4.f * S);
 	}
 	for (int32 k = 0; k < 5; ++k)
 	{
@@ -767,38 +761,37 @@ void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 		Tri(C, A, B, FLinearColor(TruthC.R, TruthC.G, TruthC.B, 0.22f));
 		Ln(A.X, A.Y, B.X, B.Y, TruthC, 2.f * S);
 		const FVector2D Ea = Axis(k, M->EstMean[k]), Eb = Axis((k + 1) % 5, M->EstMean[(k + 1) % 5]);
-		Ln(Ea.X, Ea.Y, Eb.X, Eb.Y, EstC, 1.6f * S);
+		Ln(Ea.X, Ea.Y, Eb.X, Eb.Y, EstC, 2.6f * S);
 	}
 	static const TCHAR* Short[] = { TEXT("运动"), TEXT("空间"), TEXT("安全"), TEXT("拓扑"), TEXT("任务") };
-	for (int32 k = 0; k < 5; ++k) { const FVector2D P = Axis(k, 1.19f); Text(Short[k], P.X, P.Y - 5 * S, 10.f, Dim, false, P.X < C.X - 8 * S ? 2 : (P.X > C.X + 8 * S ? 0 : 1)); }
-
-	// 指标列表
-	float Lx = X + 222 * S, Ly = Y + 52 * S;
-	Text(TEXT("真值"), Lx + 118 * S, Ly - 16 * S, 9.5f, TruthC, false, 2);
-	Text(TEXT("估计"), Lx + 186 * S, Ly - 16 * S, 9.5f, EstC, false, 2);
 	for (int32 k = 0; k < 5; ++k)
 	{
-		Text(SwarmText::MetricName(k), Lx, Ly, 11, Ink);
-		Text(FString::Printf(TEXT("%.2f"), M->Truth[k]), Lx + 118 * S, Ly, 11, TruthC, true, 2);
-		Text(FString::Printf(TEXT("%.2f"), M->EstMean[k]), Lx + 186 * S, Ly, 11, EstC, true, 2);
-		Bar(Lx, Ly + 19 * S, 190 * S, 4 * S, M->Truth[k], TruthC);
-		Bar(Lx, Ly + 24 * S, 190 * S, 3 * S, M->EstMean[k], EstC);
-		Ly += 38 * S;
+		const FVector2D P = Axis(k, 1.06f);
+		const float Offset = k == 2 || k == 3 ? 2.f : -25.f;
+		Text(Short[k], P.X, P.Y + Offset * S, 14, Ink, true, 1);
 	}
-	// 综合指标
-	float Ty = Y + 248 * S;
-	Text(TEXT("综合群聚能力"), X + 14 * S, Ty, 12, Ink, true);
-	Text(FString::Printf(TEXT("%.3f"), M->Truth[5]), X + 140 * S, Ty - 5 * S, 20, TruthC, true);
-	Text(FString::Printf(TEXT("估计 %.3f [%.2f,%.2f]  RMSE %.3f"), M->EstMean[5], M->EstMin[5], M->EstMax[5], M->EstRmse), X + W - 14 * S, Ty + 2 * S, 10, EstC, false, 2); // 右对齐，不越出面板
 
-	// 时间序列
-	const float Gx = X + 40 * S, Gy = Y + 284 * S, Gw = W - 56 * S, Gh = 150 * S;
+	// 指标列表
+	const float Lx = X + 300 * S, Right = X + W - 20 * S;
+	float Ly = Y + 177 * S;
+	Text(TEXT("真值"), Right - 80 * S, Y + 148 * S, 15, TruthC, true, 2);
+	Text(TEXT("估计"), Right, Y + 148 * S, 15, EstC, true, 2);
+	for (int32 k = 0; k < 5; ++k)
+	{
+		Text(SwarmText::MetricName(k), Lx, Ly, 16, Ink);
+		Text(FString::Printf(TEXT("%.2f"), M->Truth[k]), Right - 80 * S, Ly, 17, TruthC, true, 2);
+		Text(FString::Printf(TEXT("%.2f"), M->EstMean[k]), Right, Ly, 17, EstC, true, 2);
+		Bar(Lx, Ly + 29 * S, Right - Lx, 5 * S, M->Truth[k], TruthC);
+		Bar(Lx, Ly + 36 * S, Right - Lx, 5 * S, M->EstMean[k], EstC);
+		Ly += 52 * S;
+	}
+	const float Gx = X + 56 * S, Gy = Y + 459 * S, Gw = W - 76 * S, Gh = 172 * S;
 	Rect(Gx, Gy, Gw, Gh, FLinearColor(0, 0, 0, 0.03f));
 	for (int32 k = 0; k <= 4; ++k)
 	{
 		const float Yy = Gy + Gh * (1 - k / 4.f);
 		Ln(Gx, Yy, Gx + Gw, Yy, FLinearColor(0, 0, 0, k == 0 ? 0.35f : 0.08f));
-		if (k % 2 == 0) Text(FString::Printf(TEXT("%.1f"), k / 4.f), Gx - 6 * S, Yy - 8 * S, 9, Dim, false, 2);
+		if (k % 2 == 0) Text(FString::Printf(TEXT("%.1f"), k / 4.f), Gx - 6 * S, Yy - 11 * S, 14, Ink, false, 2);
 	}
 	const int32 N = M->TruthHist.Num();
 	const int32 Span = 300;
@@ -807,8 +800,8 @@ void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 	for (int32 i = 0; i < N; ++i) Ln(Px(i), Py(M->EstMinHist[i][5]), Px(i), Py(M->EstMaxHist[i][5]), FLinearColor(EstC.R, EstC.G, EstC.B, 0.16f), FMath::Max(1.f, Gw / Span));
 	for (int32 i = 1; i < N; ++i)
 	{
-		Ln(Px(i - 1), Py(M->CoopHist[i - 1]), Px(i), Py(M->CoopHist[i]), CoopC * FLinearColor(0, 0, 0, 0.75f), 1.2f * S);
-		Ln(Px(i - 1), Py(M->EstHist[i - 1][5]), Px(i), Py(M->EstHist[i][5]), EstC, 1.6f * S);
+		Ln(Px(i - 1), Py(M->CoopHist[i - 1]), Px(i), Py(M->CoopHist[i]), CoopC, 2.f * S);
+		Ln(Px(i - 1), Py(M->EstHist[i - 1][5]), Px(i), Py(M->EstHist[i][5]), EstC, 2.6f * S);
 		Ln(Px(i - 1), Py(M->TruthHist[i - 1][5]), Px(i), Py(M->TruthHist[i][5]), TruthC, 2.f * S);
 	}
 	// 事件标记
@@ -819,36 +812,53 @@ void ASwarmHUD::DrawCohesionPanel(float X, float Y, float W)
 		if (Idx < 0 || Idx >= N) continue;
 		Ln(Px(Idx), Gy, Px(Idx), Gy + Gh, KindColor(E.Kind) * FLinearColor(0, 0, 0, 0.5f), 1.f);
 	}
-	const float Ly2 = Gy + Gh + 6 * S;
-	Rect(Gx, Ly2 + 6 * S, 14 * S, 3 * S, TruthC); Text(TEXT("综合真值"), Gx + 18 * S, Ly2, 9.5f, Dim);
-	Rect(Gx + 90 * S, Ly2 + 6 * S, 14 * S, 3 * S, EstC); Text(TEXT("分布式估计(均值/区间)"), Gx + 108 * S, Ly2, 9.5f, Dim);
-	Rect(Gx + 250 * S, Ly2 + 6 * S, 14 * S, 3 * S, CoopC); Text(TEXT("合作率"), Gx + 268 * S, Ly2, 9.5f, Dim);
-	Text(TEXT("近 50 s"), Gx + Gw, Ly2, 9.5f, Dim, false, 2);
+	const float Ly2 = Gy + Gh + 17 * S;
+	auto Legend = [&](float Offset, const TCHAR* Label, FLinearColor Color)
+	{
+		const float L = X + Offset * S;
+		Rect(L, Ly2 + 10 * S, 20 * S, 4 * S, Color);
+		Text(Label, L + 26 * S, Ly2, 14, Ink);
+	};
+	Legend(20, TEXT("综合真值"), TruthC);
+	Legend(145, TEXT("估计均值与范围"), EstC);
+	Legend(327, TEXT("合作率"), CoopC);
+	Text(FString::Printf(TEXT("近 %d 秒"), FMath::RoundToInt(SwarmLab::Time(Span))), Right, Ly2, 14, Ink, false, 2);
 }
 
-void ASwarmHUD::DrawEventLog(float X, float Y, float W, float H)
+void ASwarmHUD::DrawEventLog(float X, float Y, float W)
 {
-	Panel(X, Y, W, H, TEXT("事件与决策日志"));
-	float Cy = Y + 36 * S;
-	const int32 Show = FMath::Max(1, (int32)((H - 40 * S) / (19.5f * S)));
-	for (int32 k = M->Events.Num() - 1, n = 0; k >= 0 && n < Show; --k, ++n)
+	TArray<const FSwarmEventLog*, TInlineAllocator<3>> Shown;
+	for (int32 k = M->Events.Num() - 1; k >= 0 && Shown.Num() < 3; --k)
 	{
 		const FSwarmEventLog& E = M->Events[k];
-		const float A = 1.f - n * 0.07f;
-		const FLinearColor Kc = KindColor(E.Kind);
-		Text(FString::Printf(TEXT("%s"), *Clock(SwarmLab::Time(E.Time))), X + 14 * S, Cy, 10.5f, Dim * FLinearColor(Ink.R, Ink.G, Ink.B, A));
-		Rect(X + 62 * S, Cy + 2 * S, 34 * S, 15 * S, FLinearColor(Kc.R, Kc.G, Kc.B, 0.22f));
-		Text(KindTag(E.Kind), X + 79 * S, Cy + 1 * S, 9.5f, Kc, true, 1);
-		// 按面板宽度截断文本
-		const float Avail = X + W - 14 * S - (X + 104 * S);
-		FString Line = E.Text;
-		if (Measure(Line, 11).X > Avail)
+		if (E.Kind == ESwarmEventKind::Info || E.Kind == ESwarmEventKind::Game) continue;
+		if (!Shown.ContainsByPredicate([&](const FSwarmEventLog* Item) { return Item->Kind == E.Kind; })) Shown.Add(&E);
+	}
+	if (Shown.IsEmpty()) return;
+	Panel(X, Y, W, (53 + 89 * Shown.Num()) * S, TEXT(""));
+	const float L = X + 18 * S, Avail = W - 36 * S;
+	Text(TEXT("关键事件"), L, Y + 9 * S, 19, Ink, true);
+	for (int32 i = 0; i < Shown.Num(); ++i)
+	{
+		const FSwarmEventLog& E = *Shown[i];
+		const float Cy = Y + (47 + 89 * i) * S;
+		Rect(L, Cy, Avail, S, Rule);
+		Rect(L, Cy + 8 * S, 5 * S, 19 * S, KindColor(E.Kind));
+		Text(KindTag(E.Kind), L + 13 * S, Cy + 4 * S, 14, Ink, true);
+		Text(Clock(SwarmLab::Time(E.Time)), L + Avail, Cy + 4 * S, 14, Ink, false, 2);
+		FString Rest = E.Text;
+		for (int32 Row = 0; Row < 2 && !Rest.IsEmpty(); ++Row)
 		{
-			while (Line.Len() > 1 && Measure(Line + TEXT("…"), 11).X > Avail) Line.LeftChopInline(1);
-			Line += TEXT("…");
+			FString Line = Rest;
+			const bool Cut = Row == 1 && Measure(Line, 16).X > Avail;
+			const FString Tail = Cut ? TEXT("…") : TEXT("");
+			while (Line.Len() > 1 && Measure(Line + Tail, 16).X > Avail) Line.LeftChopInline(1);
+			if (Row == 0 && Line.Len() > 1 && Line.Len() < Rest.Len() &&
+				FCString::Strchr(TEXT("，。；：、）"), Rest[Line.Len()]))
+				Line.LeftChopInline(1);
+			Text(Line + Tail, L, Cy + (29 + Row * 26) * S, 16, Ink);
+			Rest.RightChopInline(Line.Len());
 		}
-		Text(Line, X + 104 * S, Cy, 11, FLinearColor(Ink.R, Ink.G, Ink.B, A));
-		Cy += 19.5f * S;
 	}
 }
 
@@ -917,49 +927,6 @@ void ASwarmHUD::DrawMinimap(float X, float Y, float Mw, float Mh)
 	const FVector2D Cd = Map(CL + FVector(Fw.X, Fw.Y, 0).GetSafeNormal() * 500);
 	if (In(Cp)) { Ln(Cp.X, Cp.Y, Cd.X, Cd.Y, Ink, 1.5f * S); Rect(Cp.X - 2 * S, Cp.Y - 2 * S, 4 * S, 4 * S, Ink); }
 	Text(TEXT("N↑"), X + Mw - 10 * S, Y + 6 * S, 10, Dim, false, 2);
-}
-
-void ASwarmHUD::DrawSelected(float X, float Y, float W)
-{
-	if (!M->Uavs.IsValidIndex(M->Selected)) return;
-	const FUavSim& U = M->Uavs[M->Selected];
-	const FGroup& G = M->Groups[U.Group];
-	const float H = 238 * S;
-	if (!M->Groups.IsValidIndex(U.Group)) return;
-	Panel(X, Y, W, H, FString::Printf(TEXT("选中个体  %s"), *U.Name));
-	Text(ControlName(U.Control), X + W - 14 * S, Y + 9 * S, 11, ControlColor(U.Control), true, 2);
-	const float By = Y + H - 30 * S;
-	if (U.Control == EControl::Manual) Button(X + 14 * S, By, 150 * S, 22 * S, TEXT("交还自主  M"), SwarmButton::Pilot, false, 10.5f);
-	else if (U.State != EUavState::ForcedLanding) Button(X + 14 * S, By, 150 * S, 22 * S, TEXT("手动驾驶  M"), SwarmButton::Pilot, true, 10.5f);
-	if (U.Control == EControl::Api) Button(X + 174 * S, By, 160 * S, 22 * S, TEXT("交还自主  Backspace"), SwarmButton::Release, false, 10.5f);
-	float Cy = Y + 36 * S;
-	Text(FString::Printf(TEXT("%s机 · %s%s"), SwarmText::RoleName(U.Role), *G.Name, U.bHead ? TEXT(" · 簇首") : TEXT("")), X + 14 * S, Cy, 12, G.Color, true);
-	const FLinearColor Sc = U.Strategy == EStrategy::Cooperate ? FLinearColor(0.f, 0.5f, 0.65f) : FLinearColor(0.85f, 0.45f, 0.f);
-	Text(U.Strategy == EStrategy::Cooperate ? TEXT("合作策略") : TEXT("非合作策略"), X + W - 14 * S, Cy, 11, Sc, true, 2);
-	Cy += 22 * S;
-	Text(FString::Printf(TEXT("状态：%s    收益 %.2f"), SwarmText::StateName(U.Shown()), U.Payoff), X + 14 * S, Cy, 11, Ink); Cy += 19 * S;
-	const double Agl = U.Pos.Z - M->GroundZ(U.Pos.X, U.Pos.Y);
-	Text(FString::Printf(TEXT("速度 %.2f m/s   高度 %.2f m   (%.0f, %.0f) cm"), SwarmLab::Speed(U.Speed), SwarmLab::Len(Agl), SwarmLab::Len(U.Pos.X) * 100, SwarmLab::Len(U.Pos.Y) * 100), X + 14 * S, Cy, 11, Ink); Cy += 19 * S;
-	Text(TEXT("电量"), X + 14 * S, Cy, 11, Dim);
-	Bar(X + 52 * S, Cy + 5 * S, W - 120 * S, 8 * S, (float)U.Battery, U.Battery < 0.25 ? FLinearColor(0.8f, 0.2f, 0.15f) : CoopC);
-	Text(FString::Printf(TEXT("%.0f%%"), U.Battery * 100), X + W - 14 * S, Cy, 11, Ink, false, 2); Cy += 19 * S;
-	FString Task = TEXT("无");
-	switch (U.Task)
-	{
-	case ETaskType::Search: Task = FString::Printf(TEXT("区域搜索 %d/%d"), U.Waypoints.Num() ? U.WpIndex % U.Waypoints.Num() + 1 : 0, U.Waypoints.Num()); break;
-	case ETaskType::Deliver: Task = FString::Printf(TEXT("执行 → 任务点 #%d（%d 次）"), U.TaskIndex + 1, U.AssignedKits); break;
-	case ETaskType::RelayHold: Task = TEXT("中继站位保持"); break;
-	case ETaskType::Escort: Task = TEXT("链路增强"); break;
-	default: break;
-	}
-	Text(FString::Printf(TEXT("任务：%s    剩余任务容量 %d"), *Task, U.Payload), X + 14 * S, Cy, 11, Ink); Cy += 19 * S;
-	Text(FString::Printf(TEXT("通信邻居 %d    地面站%s"), U.Neighbors.Num(), U.bLinkedToBase ? TEXT("直连") : TEXT("不可直达")), X + 14 * S, Cy, 11, Ink); Cy += 19 * S;
-	FString F = TEXT("正常");
-	if (U.bActuatorFault && U.bCommFault) F = FString::Printf(TEXT("双重故障：电机 %d 效能 %.0f%% · 通信半径 35%%"), U.Id % 4 + 1, U.Rho * 100);
-	else if (U.bActuatorFault) F = FString::Printf(TEXT("执行器故障：电机 %d 效能 %.0f%% · 偏置 %.3f rad/s"), U.Id % 4 + 1, U.Rho * 100, U.Bias);
-	else if (U.bCommFault) F = TEXT("通信故障：发射功率降低 · 半径缩至 35%");
-	Text(FString::Printf(TEXT("健康：%s"), *F), X + 14 * S, Cy, 11, (U.bActuatorFault || U.bCommFault) ? FLinearColor(0.9f, 0.2f, 0.08f) : Ink); Cy += 19 * S;
-	Text(FString::Printf(TEXT("本机 SCI 估计 %.3f（真值 %.3f，误差 %+.3f）"), U.Est[5], M->Truth[5], U.Est[5] - M->Truth[5]), X + 14 * S, Cy, 10.5f, EstC);
 }
 
 void ASwarmHUD::DrawPip(float X, float Y, float W)
@@ -1110,19 +1077,6 @@ void ASwarmHUD::DrawPodOverlay()
 void ASwarmHUD::DrawToasts()
 {
 	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	// 事件横幅
-	const double Age = HudRealTime - BannerReal;
-	if (Age < 5.0 && !BannerText.IsEmpty() && Cam->GetMode() != ECamMode::Cinematic)
-	{
-		const float A = (float)FMath::Clamp(FMath::Min(Age / 0.3, (5.0 - Age) / 0.6), 0.0, 1.0);
-		const FLinearColor Kc = KindColor(BannerKind);
-		const FVector2D Sz = Measure(BannerText, 14, true);
-		const float Bw = Sz.X + 90 * S, Bx = (W - Bw) * 0.5f, By = 104 * S;
-		Rect(Bx, By, Bw, 34 * S, FLinearColor(PanelBg.R, PanelBg.G, PanelBg.B, 0.92f * A));
-		Rect(Bx, By, 4 * S, 34 * S, FLinearColor(Kc.R, Kc.G, Kc.B, A));
-		Text(KindTag(BannerKind), Bx + 16 * S, By + 7 * S, 12, FLinearColor(Kc.R, Kc.G, Kc.B, A), true);
-		Text(BannerText, Bx + 62 * S, By + 6 * S, 14, FLinearColor(Ink.R, Ink.G, Ink.B, A), true);
-	}
 	// 电影字幕
 	if (Cam->GetMode() == ECamMode::Cinematic && !Cam->Caption.IsEmpty())
 	{
@@ -1141,7 +1095,7 @@ void ASwarmHUD::DrawToasts()
 	}
 	if (!PC->bShowHelp && PC->bShowHud)
 	{
-		const FString Hint = TEXT("H 帮助  ·  O 实验设置  ·  M 手动驾驶  ·  1-8 视角  ·  Tab 切换无人机  ·  Z/X/C/V/B 注入事件  ·  Shift+N 复合故障");
+		const FString Hint = TEXT("H 帮助  ·  O 实验设置  ·  M 手动驾驶  ·  1-8 视角  ·  Tab 切换无人机");
 		const FVector2D Hs = Measure(Hint, 10.5f, false);
 		Rect((W - Hs.X) * 0.5f - 12 * S, H - 32 * S, Hs.X + 24 * S, 22 * S, FLinearColor(PanelBg.R, PanelBg.G, PanelBg.B, 0.8f));
 		Text(Hint, W * 0.5f, H - 30 * S, 10.5f, Dim, false, 1);
