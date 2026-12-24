@@ -304,7 +304,7 @@ void ASwarmHUD::DrawSetup()
 }
 
 // ---------------------------------------------------------------------------
-// 启动封面：深色半透明遮罩盖在实时场景上，介绍平台与六组功能
+// 启动封面：浅色底盖在实时场景上，只写标题与四项核心内容
 // ---------------------------------------------------------------------------
 void ASwarmHUD::DrawCover()
 {
@@ -316,18 +316,13 @@ void ASwarmHUD::DrawCover()
 	auto PX = [&](float x) { return X0 + x * S; };
 	auto PY = [&](float y) { return Y0 + y * S; };
 
-	const FLinearColor Navy(0.016f, 0.035f, 0.075f);
-	const FLinearColor Cyan(0.30f, 0.78f, 1.0f);
-	const FLinearColor White(0.96f, 0.97f, 0.99f);
-	const FLinearColor Soft(0.72f, 0.78f, 0.86f);
+	const FLinearColor Paper(0.90f, 0.94f, 0.985f); // 极浅的蓝白底
+	const FLinearColor White(1.f, 1.f, 1.f);
+	const FLinearColor Title(0.008f, 0.018f, 0.045f), Sub(0.06f, 0.08f, 0.12f);
+	const FLinearColor Edge(0.62f, 0.70f, 0.80f); // 浅灰蓝细边框
 	auto A = [&](const FLinearColor& C, float Al) { return FLinearColor(C.R, C.G, C.B, Al * Fade); };
 
-	// 背景：整体压暗 + 自上而下逐渐加深 + 蓝图细网格（Rect 内部绘制两次，故 alpha 取得较小）
-	Rect(0, 0, W, H, A(Navy, 0.86f));
-	const int32 Bands = 14;
-	for (int32 i = 0; i < Bands; ++i) Rect(0, H * i / Bands, W, H / Bands + 1, A(Navy, 0.03f * i));
-	for (float gx = FMath::Fmod(X0, 96 * S); gx < W; gx += 96 * S) Rect(gx, 0, 1, H, A(Cyan, 0.016f));
-	for (float gy = FMath::Fmod(Y0, 96 * S); gy < H; gy += 96 * S) Rect(0, gy, W, 1, A(Cyan, 0.016f));
+	Rect(0, 0, W, H, A(Paper, 0.96f));
 
 	auto Ring = [&](float Cx, float Cy, float R, const FLinearColor& C, float Th = 1.f, int32 Seg = 20)
 	{
@@ -344,7 +339,7 @@ void ASwarmHUD::DrawCover()
 
 	// 右上角：缓慢游走的"集群网络"——节点沿利萨如轨迹运动，距离近的两两连线
 	{
-		const float Cx = PX(1470), Cy = PY(214), Rx = 330 * S, Ry = 128 * S;
+		const float Cx = PX(1480), Cy = PY(240), Rx = 310 * S, Ry = 130 * S;
 		const int32 N = 11;
 		FVector2D P[11];
 		for (int32 i = 0; i < N; ++i)
@@ -357,65 +352,51 @@ void ASwarmHUD::DrawCover()
 			for (int32 j = i + 1; j < N; ++j)
 			{
 				const float D = FVector2D::Distance(P[i], P[j]) / (200 * S);
-				if (D < 1.f) Ln(P[i].X, P[i].Y, P[j].X, P[j].Y, A(Cyan, 0.22f * (1 - D) * (1 - D)), 1.f);
+				if (D < 1.f) Ln(P[i].X, P[i].Y, P[j].X, P[j].Y, A(Accent, 0.5f * (1 - D)), 1.4f * S);
 			}
 		for (int32 i = 0; i < N; ++i)
 		{
 			const bool bHub = i % 5 == 0;
-			Dot(P[i].X, P[i].Y, (bHub ? 3.4f : 2.2f) * S, A(bHub ? White : Cyan, 0.5f));
-			if (bHub) Ring(P[i].X, P[i].Y, (9 + 2.5f * FMath::Sin(T * 1.6f + i)) * S, A(Cyan, 0.45f), 1.f, 16);
+			Dot(P[i].X, P[i].Y, (bHub ? 5.f : 3.2f) * S, A(Accent, bHub ? 0.95f : 0.6f));
+			if (bHub) Ring(P[i].X, P[i].Y, (13 + 2.5f * FMath::Sin(T * 1.6f + i)) * S, A(Accent, 0.6f), 1.4f * S);
 		}
 	}
 
-	// 标题区
-	Rect(PX(110), PY(98), 4 * S, 16 * S, A(Cyan, 0.5f));
-	Text(TEXT("SWARMSIM   ·   UNREAL ENGINE 5 仿真实验平台"), PX(124), PY(94), 12.5f, A(Cyan, 1.f), true);
-	Text(TEXT("空中无人集群有限合作演化"), PX(108), PY(128), 37, A(White, 1.f), true);
-	Text(TEXT("及群聚能力动态估计"), PX(108), PY(188), 37, A(White, 1.f), true);
-	Text(TEXT("Limited-cooperation evolution and dynamic cohesion estimation of UAV swarms"), PX(110), PY(252), 13, A(Soft, 0.95f));
-	Rect(PX(110), PY(286), 72 * S, 3 * S, A(Cyan, 0.5f));
-	Text(TEXT("28 m × 28 m 室内飞行场中，异构四旋翼集群在信息不完备、通信受限和突发故障下分组协同、执行任务；"), PX(110), PY(304), 12.5f, A(Soft, 1.f));
-	Text(TEXT("每架无人机只用自身状态和收到的报文，在机上估计整个集群的群聚能力，并与全局真值实时对照。"), PX(110), PY(328), 12.5f, A(Soft, 1.f));
+	// 标题
+	Text(TEXT("SwarmSim"), PX(110), PY(104), 22, A(Accent, 1.f), true);
+	Text(TEXT("空中无人集群有限合作演化"), PX(108), PY(162), 46, A(Title, 1.f), true);
+	Text(TEXT("及群聚能力动态估计"), PX(108), PY(242), 46, A(Title, 1.f), true);
+	Rect(PX(112), PY(338), 96 * S, 5 * S, A(Accent, 0.9f));
 
-	// 六张功能卡片
-	struct FCard { const TCHAR* Title; const TCHAR* L1; const TCHAR* L2; const TCHAR* L3; FLinearColor C; };
-	const FCard Cards[6] = {
-		{ TEXT("飞行器与空气动力学"), TEXT("六自由度四旋翼刚体动力学与电池模型"), TEXT("旋翼推力、机间下洗、地面效应与阻力"), TEXT("环境风、移动气流扰动区、执行器部分失效"), FLinearColor(0.36f, 0.66f, 1.0f) },
-		{ TEXT("多模态有限合作"), TEXT("感知 / 执行 / 中继 / 辅助四类异构机型"), TEXT("k-means++ 任务分区与簇首选举、轮换"), TEXT("簇首序贯拍卖分配任务，子群间动态迁移"), FLinearColor(0.30f, 0.82f, 0.74f) },
-		{ TEXT("行为与策略自适应演化"), TEXT("九状态有限状态机驱动个体行为"), TEXT("子群内空间公共品博弈，费米规则更新策略"), TEXT("合作率随环境压力涌现与回落，反作用于编队"), FLinearColor(0.66f, 0.58f, 1.0f) },
-		{ TEXT("群聚能力表征与动态估计"), TEXT("运动 / 空间 / 安全 / 拓扑 / 任务五维指数 SCI"), TEXT("只转发聚合量的分布式估计 AMDE 与置信区间"), TEXT("多种估计器同步运行，记录误差、字节与信息年龄"), FLinearColor(0.30f, 0.78f, 1.0f) },
-		{ TEXT("不完备信息与突发事件"), TEXT("时变链路质量、随机与突发丢包、通信干扰区"), TEXT("气流扰动、执行器与通信故障、隐藏新任务"), TEXT("键盘一键注入，或按仿真时钟确定性调度"), FLinearColor(1.0f, 0.70f, 0.32f) },
-		{ TEXT("交互、接口与批量实验"), TEXT("8 种视角，拓扑 / 航迹 / 受力矢量叠加显示"), TEXT("键盘接管任意无人机，Python API（TCP 9872）"), TEXT("场景 × 规模 × 种子批量实验与日志导出"), FLinearColor(0.52f, 0.86f, 0.50f) } };
+	// 四项核心内容（2×2）
+	struct FCard { const TCHAR* Title; const TCHAR* Line; FLinearColor C; };
+	const FCard Cards[4] = {
+		{ TEXT("多模态有限合作机制"), TEXT("异构分组、簇首选举、任务拍卖"), FLinearColor(0.06f, 0.32f, 0.78f) },
+		{ TEXT("行为与策略自适应演化"), TEXT("环境压力驱动合作涌现与回落"), FLinearColor(0.30f, 0.20f, 0.72f) },
+		{ TEXT("群聚能力表征与动态估计"), TEXT("五维能力指数，机上分布式估计"), FLinearColor(0.02f, 0.42f, 0.68f) },
+		{ TEXT("不完备信息与突发事件"), TEXT("通信受限、局部故障、隐藏任务"), FLinearColor(0.82f, 0.30f, 0.03f) } };
 
-	const float Cw = 552 * S, Ch = 236 * S, Gx = 22 * S, Gy = 22 * S;
-	for (int32 k = 0; k < 6; ++k)
+	const float Cw = 838 * S, Ch = 222 * S, Gap = 24 * S;
+	for (int32 k = 0; k < 4; ++k)
 	{
 		const float Tk = FMath::SmoothStep(0.f, 0.55f, T - 0.25f - 0.07f * k); // 依次上浮淡入
 		if (Tk <= 0.f) continue;
 		const FCard& K = Cards[k];
 		auto B = [&](const FLinearColor& C, float Al) { return FLinearColor(C.R, C.G, C.B, Al * Tk); };
-		const float X = PX(110) + (k % 3) * (Cw + Gx), Y = PY(392) + (k / 3) * (Ch + Gy) + (1 - Tk) * 18 * S;
+		const float X = PX(110) + (k % 2) * (Cw + Gap), Y = PY(404) + (k / 2) * (Ch + Gap) + (1 - Tk) * 18 * S;
 		const bool bHover = FBox2D(FVector2D(X, Y), FVector2D(X + Cw, Y + Ch)).IsInsideOrOn(Mouse);
-		Rect(X, Y, Cw, Ch, B(FLinearColor(0.55f, 0.70f, 0.95f), bHover ? 0.085f : 0.05f));
-		Frame(X, Y, Cw, Ch, B(bHover ? K.C : FLinearColor(0.7f, 0.8f, 0.95f), bHover ? 0.75f : 0.2f));
-		Rect(X, Y, Cw, 3 * S, B(K.C, 0.48f));
+		Rect(X, Y, Cw, Ch, B(White, 0.96f));
+		Frame(X, Y, Cw, Ch, B(bHover ? K.C : Edge, 1.f));
+		Rect(X, Y, 6 * S, Ch, B(K.C, 0.95f));
 
-		// 图标（58×58，线条绘制）
-		const float Ix = X + 26 * S, Iy = Y + 30 * S, Is = 58 * S, Mx = Ix + Is * 0.5f, My = Iy + Is * 0.5f;
-		Rect(Ix, Iy, Is, Is, B(K.C, 0.07f));
+		// 图标（104×104，线条绘制）
+		const float Is = 104 * S, Ix = X + 48 * S, Iy = Y + (Ch - Is) * 0.5f, Mx = Ix + Is * 0.5f, My = Iy + Is * 0.5f;
+		Rect(Ix, Iy, Is, Is, B(K.C, 0.08f));
 		const FLinearColor Ic = B(K.C, 1.f);
-		const float Th = 1.6f;
+		const float Th = 2.4f * S;
 		switch (k)
 		{
-		case 0: // 四旋翼俯视：X 形机臂 + 四个桨盘
-		{
-			const float R = Is * 0.27f;
-			Ln(Mx - R, My - R, Mx + R, My + R, Ic, Th); Ln(Mx - R, My + R, Mx + R, My - R, Ic, Th);
-			for (int32 q = 0; q < 4; ++q) Ring(Mx + (q & 1 ? R : -R), My + (q & 2 ? R : -R), Is * 0.14f, Ic, Th, 14);
-			Dot(Mx, My, 3 * S, Ic);
-			break;
-		}
-		case 1: // 簇首与成员：星形连线
+		case 0: // 簇首与成员：星形连线
 		{
 			const float R = Is * 0.32f;
 			for (int32 q = 0; q < 5; ++q)
@@ -423,28 +404,28 @@ void ASwarmHUD::DrawCover()
 				const float An = -PI / 2 + q * 2 * PI / 5;
 				const float Qx = Mx + R * FMath::Cos(An), Qy = My + R * FMath::Sin(An);
 				Ln(Mx, My, Qx, Qy, Ic, Th * 0.8f);
-				Dot(Qx, Qy, 3 * S, Ic);
+				Dot(Qx, Qy, 5 * S, Ic);
 			}
-			Ring(Mx, My, Is * 0.12f, Ic, Th, 14); Dot(Mx, My, 3.4f * S, Ic);
+			Ring(Mx, My, Is * 0.12f, Ic, Th); Dot(Mx, My, 5.5f * S, Ic);
 			break;
 		}
-		case 2: // 合作率曲线：回落后上升
+		case 1: // 合作率曲线：回落后上升
 		{
 			const float L = Ix + Is * 0.16f, Bm = Iy + Is * 0.82f, Wd = Is * 0.68f, Hg = Is * 0.60f;
-			Ln(L, Iy + Is * 0.16f, L, Bm, B(K.C, 0.55f), 1.f); Ln(L, Bm, L + Wd, Bm, B(K.C, 0.55f), 1.f);
+			Ln(L, Iy + Is * 0.16f, L, Bm, B(K.C, 0.55f), 1.5f * S); Ln(L, Bm, L + Wd, Bm, B(K.C, 0.55f), 1.5f * S);
 			FVector2D Pv(L, Bm - Hg * 0.75f);
-			for (int32 q = 1; q <= 14; ++q)
+			for (int32 q = 1; q <= 20; ++q)
 			{
-				const float u = q / 14.f;
+				const float u = q / 20.f;
 				const float v = 0.75f - 0.42f * FMath::Sin(u * PI * 0.9f) * (1 - u) * 2.2f + 0.2f * u * u;
 				const FVector2D Pn(L + Wd * u, Bm - Hg * FMath::Clamp(v, 0.08f, 1.f));
 				Ln(Pv.X, Pv.Y, Pn.X, Pn.Y, Ic, Th);
 				Pv = Pn;
 			}
-			Dot(Pv.X, Pv.Y, 3 * S, Ic);
+			Dot(Pv.X, Pv.Y, 5 * S, Ic);
 			break;
 		}
-		case 3: // 五维雷达图
+		case 2: // 五维雷达图
 		{
 			const float R = Is * 0.38f;
 			const float Val[5] = { 0.9f, 0.62f, 0.8f, 0.5f, 0.72f };
@@ -454,73 +435,45 @@ void ASwarmHUD::DrawCover()
 				const float An = -PI / 2 + (q % 5) * 2 * PI / 5;
 				const FVector2D O(Mx + R * FMath::Cos(An), My + R * FMath::Sin(An));
 				const FVector2D I(Mx + R * Val[q % 5] * FMath::Cos(An), My + R * Val[q % 5] * FMath::Sin(An));
-				if (q > 0) { Ln(Po.X, Po.Y, O.X, O.Y, B(K.C, 0.45f), 1.f); Ln(Pi.X, Pi.Y, I.X, I.Y, Ic, Th); Tri(FVector2D(Mx, My), Pi, I, B(K.C, 0.12f)); }
-				if (q < 5) Ln(Mx, My, O.X, O.Y, B(K.C, 0.25f), 1.f);
+				if (q > 0) { Ln(Po.X, Po.Y, O.X, O.Y, B(K.C, 0.45f), 1.5f * S); Ln(Pi.X, Pi.Y, I.X, I.Y, Ic, Th); Tri(FVector2D(Mx, My), Pi, I, B(K.C, 0.14f)); }
+				if (q < 5) Ln(Mx, My, O.X, O.Y, B(K.C, 0.25f), 1.5f * S);
 				Po = O; Pi = I;
 			}
 			break;
 		}
-		case 4: // 警示三角 + 闪电
+		default: // 警示三角 + 闪电
 		{
 			const float R = Is * 0.38f;
 			const FVector2D P1(Mx, My - R), P2(Mx - R * 0.95f, My + R * 0.72f), P3(Mx + R * 0.95f, My + R * 0.72f);
 			Ln(P1.X, P1.Y, P2.X, P2.Y, Ic, Th); Ln(P2.X, P2.Y, P3.X, P3.Y, Ic, Th); Ln(P3.X, P3.Y, P1.X, P1.Y, Ic, Th);
-			Ln(Mx + 3 * S, My - R * 0.42f, Mx - 4 * S, My + R * 0.12f, Ic, Th); Ln(Mx - 4 * S, My + R * 0.12f, Mx + 4 * S, My + R * 0.12f, Ic, Th);
-			Ln(Mx + 4 * S, My + R * 0.12f, Mx - 3 * S, My + R * 0.56f, Ic, Th);
-			break;
-		}
-		default: // 终端窗口 >_
-		{
-			const float L = Ix + Is * 0.14f, Tp = Iy + Is * 0.2f, Wd = Is * 0.72f, Hg = Is * 0.6f;
-			Frame(L, Tp, Wd, Hg, Ic, Th); Ln(L, Tp + Hg * 0.24f, L + Wd, Tp + Hg * 0.24f, B(K.C, 0.6f), 1.f);
-			Ln(L + Wd * 0.16f, Tp + Hg * 0.42f, L + Wd * 0.34f, Tp + Hg * 0.6f, Ic, Th); Ln(L + Wd * 0.34f, Tp + Hg * 0.6f, L + Wd * 0.16f, Tp + Hg * 0.78f, Ic, Th);
-			if (FMath::Fmod(T, 1.1f) < 0.6f) Ln(L + Wd * 0.44f, Tp + Hg * 0.78f, L + Wd * 0.72f, Tp + Hg * 0.78f, Ic, Th);
+			const float Zx = R * 0.18f;
+			Ln(Mx + Zx * 0.75f, My - R * 0.42f, Mx - Zx, My + R * 0.12f, Ic, Th); Ln(Mx - Zx, My + R * 0.12f, Mx + Zx, My + R * 0.12f, Ic, Th);
+			Ln(Mx + Zx, My + R * 0.12f, Mx - Zx * 0.75f, My + R * 0.56f, Ic, Th);
 			break;
 		}
 		}
 
-		Text(FString::Printf(TEXT("0%d"), k + 1), X + Cw - 24 * S, Y + 24 * S, 20, B(K.C, 0.55f), true, 2, false);
-		Text(K.Title, X + 104 * S, Y + 40 * S, 17, B(White, 1.f), true);
-		const TCHAR* Ls[3] = { K.L1, K.L2, K.L3 };
-		for (int32 r = 0; r < 3; ++r)
-		{
-			const float Ly = Y + 116 * S + r * 34 * S;
-			Rect(X + 30 * S, Ly + 9 * S, 5 * S, 5 * S, B(K.C, 0.6f));
-			Text(Ls[r], X + 48 * S, Ly, 12.5f, B(Soft, 1.f));
-		}
+		Text(K.Title, X + 188 * S, Y + 58 * S, 28, B(Title, 1.f), true);
+		Text(K.Line, X + 190 * S, Y + 124 * S, 19, B(Sub, 1.f));
 	}
 
-	// 底栏：按钮、状态与常用按键
-	const float By = PY(952), Bh = 46 * S;
+	// 底部按钮
+	const float By = PY(934), Bh = 60 * S;
 	{
-		const float Tb = FMath::SmoothStep(0.f, 0.5f, T - 0.75f);
+		const float Tb = FMath::SmoothStep(0.f, 0.5f, T - 0.6f);
 		auto B = [&](const FLinearColor& C, float Al) { return FLinearColor(C.R, C.G, C.B, Al * Tb); };
 		auto CoverBtn = [&](float X, float Bw, const TCHAR* Label, int32 Action, bool bPrimary)
 		{
 			const FBox2D Box(FVector2D(X, By), FVector2D(X + Bw, By + Bh));
 			const bool bHover = Box.IsInsideOrOn(Mouse);
-			if (bPrimary)
-			{
-				const float Pulse = 0.5f + 0.5f * FMath::Sin(T * 2.4f);
-				Rect(X, By, Bw, Bh, B(FLinearColor(0.10f, 0.52f, 0.92f), bHover ? 0.62f : 0.48f));
-				Frame(X - 3 * S, By - 3 * S, Bw + 6 * S, Bh + 6 * S, B(Cyan, 0.15f + 0.3f * Pulse));
-				Text(Label, X + Bw * 0.5f, By + 11 * S, 14.5f, B(White, 1.f), true, 1);
-			}
-			else
-			{
-				Rect(X, By, Bw, Bh, B(FLinearColor(0.6f, 0.72f, 0.95f), bHover ? 0.10f : 0.04f));
-				Frame(X, By, Bw, Bh, B(FLinearColor(0.7f, 0.8f, 0.95f), bHover ? 0.8f : 0.35f));
-				Text(Label, X + Bw * 0.5f, By + 12 * S, 13.5f, B(bHover ? White : Soft, 1.f), false, 1);
-			}
+			Rect(X, By, Bw, Bh, bPrimary ? B(bHover ? FLinearColor(0.04f, 0.24f, 0.62f) : FLinearColor(0.06f, 0.32f, 0.78f), 1.f) : B(White, 0.96f));
+			if (!bPrimary) Frame(X, By, Bw, Bh, B(bHover ? Accent : Edge, 1.f));
+			const FVector2D Sz = Measure(Label, 18, bPrimary);
+			Text(Label, X + Bw * 0.5f, By + (Bh - Sz.Y) * 0.5f, 18, B(bPrimary ? White : Title, 1.f), bPrimary, 1, false);
 			if (Tb > 0.5f) Buttons.Add({ Box, Action });
 		};
-		CoverBtn(PX(110), 268 * S, TEXT("进入实验设置   Enter"), SwarmButton::CoverStart, true);
-		CoverBtn(PX(110) + 290 * S, 190 * S, TEXT("直接进入仿真   Esc"), SwarmButton::CoverSkip, false);
-
-		const int32 Nc = M->ApiClientCount();
-		Text(FString::Printf(TEXT("当前机队 %d 架 · %d 个子群      API 127.0.0.1:%d  %s"), M->Uavs.Num(), M->Groups.Num(), ASwarmManager::ApiPort,
-			Nc > 0 ? *FString::Printf(TEXT("已连接 %d 个客户端"), Nc) : TEXT("等待连接")), PX(1810), By + 2 * S, 12, B(Soft, 0.95f), false, 2);
-		Text(TEXT("H 操作说明    O 实验设置    1–8 切换视角    空格 暂停    F1 隐藏界面"), PX(1810), By + 26 * S, 12, B(Soft, 0.7f), false, 2);
+		CoverBtn(PX(110), 320 * S, TEXT("进入实验设置  Enter"), SwarmButton::CoverStart, true);
+		CoverBtn(PX(454), 280 * S, TEXT("直接进入仿真  Esc"), SwarmButton::CoverSkip, false);
 	}
 }
 
