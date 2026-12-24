@@ -827,14 +827,19 @@ void ASwarmManager::AllocateTasks()
 			if (Sites[s].AreaGroup == g && H.KnownSites[s] && CountRemaining(s) > 0) Tasks.Add(s);
 		}
 		TArray<int32> Bidders;
+		bool bHeadCanBid = false;
 		for (const FUavSim& U : Uavs)
 		{
-			if (U.Group != g || U.Role != EUavRole::Delivery || U.Payload <= 0 || !U.IsActive() || U.bHead || U.Control != EControl::Auto) continue;
+			if (U.Group != g || U.Role != EUavRole::Delivery || U.Payload <= 0 || !U.IsActive() || U.Control != EControl::Auto) continue;
 			if (U.State != EUavState::Formation && U.State != EUavState::Isolated) continue;
 			if (U.Task == ETaskType::Deliver) continue;
 			if (U.Component != H.Component) continue; // 必须能与簇首通信
+			if (U.bHead) { bHeadCanBid = true; continue; }
 			Bidders.Add(U.Id);
 		}
+		// 没有其他可用执行机时，由执行机簇首自己接任务（小规模子群往往只有一架执行机）；
+		// 执行期间它退出选举，有合格候选时簇首在下一次选举移交，否则由它继续担任
+		if (!Bidders.Num() && bHeadCanBid) Bidders.Add(G.Head);
 		while (Tasks.Num() && Bidders.Num())
 		{
 			double BestJ = -1e9; int32 Bi = -1, Ti = -1;
